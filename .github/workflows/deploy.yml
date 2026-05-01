@@ -1,0 +1,71 @@
+name: CI / Deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest        # free GitHub runners — no home server needed for tests
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+  deploy:
+    name: Deploy
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: self-hosted           # your Mac Mini picks this up
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Write config
+        env:
+          NEO4J_PASSWORD: ${{ secrets.NEO4J_PASSWORD }}
+          ADMIN_KEY: ${{ secrets.MYCELIUM_ADMIN_KEY }}
+        run: |
+          cat > config.yaml << EOF
+          neo4j:
+            uri: bolt://neo4j:7687
+            username: neo4j
+            password: "${NEO4J_PASSWORD}"
+          nats:
+            url: nats://nats:4222
+          api:
+            port: 8080
+            admin_key: "${ADMIN_KEY}"
+          EOF
+
+      - name: Build images
+        run: docker compose build
+
+      - name: Deploy
+        run: docker compose up -d --remove-orphans
+
+      - name: Health check
+        run: |
+          echo "Waiting for API..."
+          for i in $(seq 1 12); do
+            if curl -sf http://localhost:8080/api/health > /dev/null; then
+              echo "API is healthy"
+              exit 0
+            fi
+            echo "  attempt $i/12..."
+            sleep 5
+          done
+          echo "Health check failed — dumping logs"
+          docker compose logs --tail=50 api
+          exit 1
