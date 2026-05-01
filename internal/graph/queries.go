@@ -1,0 +1,184 @@
+package graph
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
+	"github.com/DevelopSolutionsLLC/mycelium/internal/model"
+)
+
+func (c *Client) CreateScan(ctx context.Context, s model.Scan) error {
+	_, err := neo4j.ExecuteQuery(ctx, c.driver,
+		`MERGE (t:Tenant {id: $tid})
+		 CREATE (s:Scan {
+		   id: $id, seed: $seed, seed_type: $seedType,
+		   status: $status, node_count: 0,
+		   started_at: $startedAt, tenant_id: $tid
+		 })
+		 CREATE (t)-[:OWNS]->(s)`,
+		map[string]any{
+			"id":        s.ID,
+			"seed":      s.Seed,
+			"seedType":  s.SeedType,
+			"status":    s.Status,
+			"startedAt": s.StartedAt.Unix(),
+			"tid":       s.TenantID,
+		},
+		neo4j.EagerResultTransformer,
+		neo4j.ExecuteQueryWithDatabase(c.database),
+	)
+	return err
+}
+
+func (c *Client) GetScan(ctx context.Context, scanID, tenantID string) (*model.Scan, error) {
+	result, err := neo4j.ExecuteQuery(ctx, c.driver,
+		`MATCH (t:Tenant {id: $tid})-[:OWNS]->(s:Scan {id: $id})
+		 RETURN s`,
+		map[string]any{"id": scanID, "tid": tenantID},
+		neo4j.EagerResultTransformer,
+		neo4j.ExecuteQueryWithDatabase(c.database),
+	)
+	if err != nil {
+		return nil, err
+	}
+	if len(result.Records) == 0 {
+		return nil, fmt.Errorf("scan %s not found", scanID)
+	}
+	return recordToScan(result.Records[0], tenantID)
+}
+
+func (c *Client) ListScans(ctx context.Context, tenantID string) ([]model.Scan, error) {
+	result, err := neo4j.ExecuteQuery(ctx, c.driver,
+		`MATCH (t:Tenant {id: $tid})-[:OWNS]->(s:Scan)
+		 RETURN s ORDER BY s.started_at DESC`,
+		map[string]any{"tid": tenantID},
+		neo4j.EagerResultTransformer,
+		neo4j.ExecuteQueryWithDatabase(c.database),
+	)
+	if err != nil {
+		return nil, err
+	}
+	scans := make([]model.Scan, 0, len(result.Records))
+	for _, rec := range result.Records {
+		s, err := recordToScan(rec, tenantID)
+		if err != nil {
+			continue
+		}
+		scans = append(scans, *s)
+	}
+	return scans, nil
+}
+
+func (c *Client) UpdateScanStatus(ctx context.Context, scanID, status string) error {
+	params := map[string]any{"id": scanID, "status": status}
+	cypher := `MATCH (s:Scan {id: $id}) SET s.status = $status`
+	if status == model.ScanStatusCompleted || status == model.ScanStatusError || status == model.ScanStatusStopped {
+		cypher = `MATCH (s:Scan {id: $id}) SET s.status = $status, s.ended_at = $now`
+		params["now"] = time.Now().Unix()
+	}
+	_, err := neo4j.ExecuteQuery(ctx, c.driver, cypher, params,
+		neo4j.EagerResultTransformer,
+		neo4j.ExecuteQueryWithDatabase(c.database),
+	)
+	return err
+}
+
+func (c *Client) IncrementNodeCount(ctx context.Context, scanID string, delta int) error {
+	_, err := neo4j.ExecuteQuery(ctx, c.driver,
+		`MATCH (s:Scan {id: $id}) SET s.node_count = s.node_count + $delta`,
+		map[string]any{"id": scanID, "delta": delta},
+		neo4j.EagerResultTransformer,
+		neo4j.ExecuteQueryWithDatabase(c.database),
+	)
+	return err
+}
+
+// GraphResult holds the raw node/edge data for the scan graph endpoint.
+type GraphResult struct {
+	Nodes []map[string]any `json:"nodes"`
+	Edges []map[string]any `json:"edges"`
+}
+
+func (c *Client) GetScanGraph(ctx context.Context, scanID, tenantID string) (*GraphResult, error) {
+	result, err := neo4j.ExecuteQuery(ctx, c.driver,
+		`MATCH (from)-[r]->(to)
+		 WHERE r.scan_id = $scanId AND from.tenant_id = $tid AND to.tenant_id = $tid
+		 RETURN from, r, to LIMIT 2000`,
+		map[string]any{"scanId": scanID, "tid": tenantID},
+		neo4j.EagerResultTransformer,
+		neo4j.ExecuteQueryWithDatabase(c.database),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	nodeSet := map[string]map[string]any{}
+	edges := make([]map[string]any, 0, len(result.Records))
+
+	for _, rec := range result.Records {
+		fromNode, _, _ := neo4j.GetRecordValue[neo4j.Node](rec, "from")
+		toNode, _, _ := neo4j.GetRecordValue[neo4j.Node](rec, "to")
+		rel, _, _ := neo4j.GetRecordValue[neo4j.Relationship](rec, "r")
+
+		fromUID, _ := fromNode.Props["uid"].(string)
+		toUID, _ := toNode.Props["uid"].(string)
+
+		if _, ok := nodeSet[fromUID]; !ok {
+			nodeSet[fromUID] = nodeProps(fromNode)
+		}
+		if _, ok := nodeSet[toUID]; !ok {
+			nodeSet[toUID] = nodeProps(toNode)
+		}
+		edges = append(edges, map[string]any{
+			"id":         rel.ElementId,
+			"type":       rel.Type,
+			"source":     fromUID,
+			"target":     toUID,
+			"properties": rel.Props,
+		})
+	}
+
+	nodes := make([]map[string]any, 0, len(nodeSet))
+	for _, n := range nodeSet {
+		nodes = append(nodes, n)
+	}
+	return &GraphResult{Nodes: nodes, Edges: edges}, nil
+}
+
+func recordToScan(rec *neo4j.Record, tenantID string) (*model.Scan, error) {
+	node, _, err := neo4j.GetRecordValue[neo4j.Node](rec, "s")
+	if err != nil {
+		return nil, err
+	}
+	s := &model.Scan{TenantID: tenantID}
+	s.ID, _ = node.Props["id"].(string)
+	s.Seed, _ = node.Props["seed"].(string)
+	s.SeedType, _ = node.Props["seed_type"].(string)
+	s.Status, _ = node.Props["status"].(string)
+	if nc, ok := node.Props["node_count"].(int64); ok {
+		s.NodeCount = int(nc)
+	}
+	if ts, ok := node.Props["started_at"].(int64); ok {
+		s.StartedAt = time.Unix(ts, 0)
+	}
+	if ts, ok := node.Props["ended_at"].(int64); ok {
+		t := time.Unix(ts, 0)
+		s.EndedAt = &t
+	}
+	return s, nil
+}
+
+func nodeProps(n neo4j.Node) map[string]any {
+	label := ""
+	if len(n.Labels) > 0 {
+		label = n.Labels[0]
+	}
+	uid, _ := n.Props["uid"].(string)
+	return map[string]any{
+		"id":         uid,
+		"label":      label,
+		"properties": n.Props,
+	}
+}

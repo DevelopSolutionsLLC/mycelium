@@ -1,0 +1,14 @@
+neo4j:
+  uri: bolt://localhost:7687
+  username: neo4j
+  password: changeme
+  database: neo4j
+
+nats:
+  url: nats://localhost:4222
+
+api:
+  port: 8080
+  # admin_key is used for /api/tenants endpoints (creating new tenants/API keys).
+  # Generate a strong random value: openssl rand -base64 32
+  admin_key: "change-this-before-deploying"

@@ -1,0 +1,106 @@
+package model
+
+import "time"
+
+// ValidLabels is the whitelist of node labels workers may emit.
+var ValidLabels = map[string]bool{
+	"Domain":      true,
+	"Hostname":    true,
+	"IP":          true,
+	"URL":         true,
+	"Certificate": true,
+	"CVE":         true,
+	"ASN":         true,
+	"Port":        true,
+	"Email":       true,
+	"Service":     true,
+}
+
+// ValidEdgeTypes is the whitelist of relationship types.
+var ValidEdgeTypes = map[string]bool{
+	"RESOLVES_TO":   true,
+	"HAS_PORT":      true,
+	"RUNS_SERVICE":  true,
+	"HAS_CERT":      true,
+	"HAS_MX":        true,
+	"HAS_NS":        true,
+	"SUBDOMAIN_OF":  true,
+	"HOSTED_ON":     true,
+	"OWNED_BY":      true,
+	"VULNERABLE_TO": true,
+	"MEMBER_OF":     true,
+	"FOUND_IN":      true,
+}
+
+type Node struct {
+	Label      string         `json:"label"`
+	Value      string         `json:"value"`
+	TenantID   string         `json:"tenant_id"`
+	Properties map[string]any `json:"properties,omitempty"`
+}
+
+func (n Node) UID() string {
+	return n.TenantID + ":" + n.Value
+}
+
+type Edge struct {
+	Type       string         `json:"type"`
+	From       Node           `json:"from"`
+	To         Node           `json:"to"`
+	Properties map[string]any `json:"properties,omitempty"`
+}
+
+type Finding struct {
+	Nodes []Node `json:"nodes"`
+	Edges []Edge `json:"edges"`
+}
+
+type JobMsg struct {
+	JobID    string            `json:"job_id"`
+	ScanID   string            `json:"scan_id"`
+	TenantID string            `json:"tenant_id"`
+	Node     Node              `json:"node"`
+	Config   map[string]string `json:"config,omitempty"`
+}
+
+type ResultMsg struct {
+	JobID    string    `json:"job_id"`
+	ScanID   string    `json:"scan_id"`
+	TenantID string    `json:"tenant_id"`
+	Worker   string    `json:"worker"`
+	Findings []Finding `json:"findings"`
+	Error    string    `json:"error,omitempty"`
+}
+
+type Tenant struct {
+	ID        string       `json:"id"`
+	Name      string       `json:"name"`
+	Plan      string       `json:"plan"`
+	CreatedAt time.Time    `json:"created_at"`
+	Quotas    TenantQuotas `json:"quotas"`
+}
+
+type TenantQuotas struct {
+	MaxScans        int `json:"max_scans"`
+	MaxNodesPerScan int `json:"max_nodes_per_scan"`
+	ScanConcurrency int `json:"scan_concurrency"`
+}
+
+type Scan struct {
+	ID        string     `json:"id"`
+	TenantID  string     `json:"tenant_id"`
+	Seed      string     `json:"seed"`
+	SeedType  string     `json:"seed_type"`
+	Status    string     `json:"status"`
+	NodeCount int        `json:"node_count"`
+	StartedAt time.Time  `json:"started_at"`
+	EndedAt   *time.Time `json:"ended_at,omitempty"`
+}
+
+const (
+	ScanStatusQueued    = "queued"
+	ScanStatusRunning   = "running"
+	ScanStatusCompleted = "completed"
+	ScanStatusStopped   = "stopped"
+	ScanStatusError     = "error"
+)

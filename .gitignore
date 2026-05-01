@@ -1,0 +1,27 @@
+# Binaries
+myco
+worker
+*.exe
+
+# Config (may contain secrets)
+config.yaml
+
+# Node
+node_modules/
+ui/dist/
+
+# React build output embedded into Go binary
+web/static/*
+!web/static/.gitkeep
+
+# Go
+vendor/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# OS
+.DS_Store
+*.out
