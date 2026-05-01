@@ -111,6 +111,36 @@ GET  /api/scans/:id/graph          tenant key — nodes + edges for this scan (f
 
 ---
 
+## CI/CD + Mac Mini Deployment
+
+**Pipeline:** `.github/workflows/deploy.yml`
+- `test` job — runs on free GitHub ubuntu runners: `go build ./...` + `go vet ./...`
+- `deploy` job — runs on the self-hosted Mac Mini (`runs-on: self-hosted`), triggers only on push to `main`
+  - Writes `config.yaml` from GitHub Secrets (`NEO4J_PASSWORD`, `MYCELIUM_ADMIN_KEY`)
+  - `docker compose build` → `docker compose up -d --remove-orphans`
+  - Health check loop: polls `http://localhost:8080/api/health` up to 12× (60s total)
+
+**GitHub Secrets required** (repo Settings → Secrets → Actions):
+- `NEO4J_PASSWORD` — Neo4j password
+- `MYCELIUM_ADMIN_KEY` — generate with `openssl rand -base64 32`
+
+**Mac Mini setup (run once):**
+```bash
+bash scripts/bootstrap-mac.sh          # Homebrew + Go + Colima + Docker + launchd auto-start
+bash scripts/setup-runner.sh <token>   # token from GitHub → Settings → Actions → Runners → New
+```
+Token URL: `https://github.com/DevelopSolutionsLLC/mycelium/settings/actions/runners/new`
+
+**Runner management:**
+```bash
+launchctl list | grep actions           # check runner is running
+tail -f /tmp/github-runner.log          # runner logs
+launchctl unload ~/Library/LaunchAgents/com.github.actions.runner.plist   # stop
+launchctl load  ~/Library/LaunchAgents/com.github.actions.runner.plist    # start
+```
+
+---
+
 ## Implementation Phases
 
 ### Phase 1 — COMPLETE
