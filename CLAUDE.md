@@ -1,0 +1,204 @@
+# Mycelium — CLAUDE.md
+
+Mycelium is a multi-tenant Continuous Threat Exposure Management (CTEM) platform.
+It maps attack surfaces as a graph in Neo4j, orchestrates open-source recon tools
+as isolated microservice workers communicating over NATS JetStream, and exposes a
+Go REST API with a React frontend.
+
+---
+
+## Commands
+
+**Start the full stack (Docker):**
+```bash
+make up          # docker compose up -d
+make down        # stop everything
+make logs        # tail all logs
+make logs svc=worker-dns   # tail one service
+make build       # rebuild all images
+make rebuild svc=worker-dns  # rebuild + restart one service
+make scale svc=worker-dns n=4
+make reset       # wipe volumes and restart clean
+```
+
+**Local development (no Docker):**
+```bash
+cp config.example.yaml config.yaml   # edit neo4j password + admin_key
+go run ./cmd/myco -config config.yaml  # start API server
+
+# In a separate terminal (requires NATS + Neo4j already running):
+go run ./workers/dns -nats nats://localhost:4222
+```
+
+**Build binaries:**
+```bash
+go build ./...           # verify everything compiles
+go build -o bin/myco ./cmd/myco
+go build -o bin/worker-dns ./workers/dns
+```
+
+**React UI (dev mode):**
+```bash
+cd ui && npm install && npm run dev   # starts on :5173, proxies /api → :8080
+```
+
+---
+
+## Architecture
+
+```
+POST /api/scans
+      │
+      ▼
+  Engine.Seed()
+      │  publishes JobMsg to NATS "jobs.dns", "jobs.subfinder", etc.
+      ▼
+  worker-dns / worker-http / worker-nmap / ...
+      │  each subscribes to its subject, processes, publishes ResultMsg to "results"
+      ▼
+  Engine.handleResult()
+      │  merges findings into Neo4j, deduplicates, dispatches downstream jobs
+      ▼
+  Neo4j graph (nodes: Domain/IP/Port/CVE/etc, edges tagged with scan_id)
+```
+
+Workers **never write to Neo4j directly** — only the engine does.
+Workers only know about NATS.
+
+### Key packages
+
+| Package | Purpose |
+|---|---|
+| `internal/model` | Shared types: Node, Edge, Finding, JobMsg, ResultMsg, Tenant, Scan |
+| `internal/graph` | Neo4j client — MergeNode, MergeEdge, tenant/scan CRUD, graph queries |
+| `internal/natsconn` | NATS JetStream client — stream setup, typed pub/sub |
+| `internal/engine` | Result consumer, dedup via IsNodeSeen, downstream job dispatch |
+| `internal/api` | Chi router, API-key auth middleware, REST endpoints |
+| `internal/config` | YAML config loader |
+| `workers/base` | Worker interface + Run() harness all workers embed |
+| `workers/dns` | A/AAAA/MX/NS resolution worker (pure Go) |
+
+### Node labels (whitelist in `internal/model/types.go`)
+`Domain`, `Hostname`, `IP`, `URL`, `Certificate`, `CVE`, `ASN`, `Port`, `Email`, `Service`
+
+### Edge types (whitelist in `internal/model/types.go`)
+`RESOLVES_TO`, `HAS_PORT`, `RUNS_SERVICE`, `HAS_CERT`, `HAS_MX`, `HAS_NS`,
+`SUBDOMAIN_OF`, `HOSTED_ON`, `OWNED_BY`, `VULNERABLE_TO`, `MEMBER_OF`, `FOUND_IN`
+
+---
+
+## Multi-tenancy
+
+- Every node in Neo4j has a `tenant_id` property and a `uid = tenant_id:value` unique key
+- Every API request carries `Authorization: Bearer <api_key>`; middleware hashes it (SHA-256) and looks up the tenant
+- Admin endpoints (`POST /api/tenants`, `POST /api/tenants/keys`) require a separate static `admin_key` from config
+- NATS messages carry `tenant_id`; workers echo it back in results — they never validate it
+
+---
+
+## REST API
+
+```
+GET  /api/health                   no auth
+POST /api/tenants                  admin key — creates tenant, returns plain API key (shown once)
+POST /api/tenants/keys             admin key — adds API key to existing tenant
+
+POST /api/scans                    tenant key — {seed, seed_type}
+GET  /api/scans                    tenant key — list scans
+GET  /api/scans/:id                tenant key — scan status + node count
+GET  /api/scans/:id/graph          tenant key — nodes + edges for this scan (for graph viz)
+```
+
+---
+
+## Implementation Phases
+
+### Phase 1 — COMPLETE
+- Go module, Docker Compose (neo4j + nats + api + worker-dns)
+- `internal/model`, `internal/graph`, `internal/natsconn`, `internal/engine`, `internal/api`
+- `workers/base` harness, `workers/dns` (A/AAAA/MX/NS)
+- Makefile control surface
+
+### Phase 2 — NEXT: Core passive workers
+- `workers/http` — HTTP probe: status code, title, response headers, TLS cert extraction (pure Go `net/http`)
+  - Triggers on: `Hostname`, `IP`
+  - Produces: `URL`, `Certificate`, `Service`
+- `workers/certs` — crt.sh cert transparency API
+  - Triggers on: `Domain`
+  - Produces: `Hostname`, `Certificate`
+- `workers/subfinder` — subprocess wrapper around the `subfinder` binary
+  - Triggers on: `Domain`
+  - Produces: `Hostname`
+- Add each to `docker-compose.yml` with resource limits
+
+### Phase 3 — Invasive tool workers + correlation engine
+- `workers/nmap` — subprocess wrapper, JSON output → `Port`, `Service` nodes
+  - Needs `cap_add: [NET_RAW, NET_ADMIN]` in docker-compose.yml
+- `workers/nuclei` — subprocess wrapper, JSON output → `CVE` nodes
+- `workers/shodan` — Shodan API client (requires `SHODAN_API_KEY` env var)
+- `internal/correlation` — YAML rule loader + Cypher execution
+  - Rules live in `correlations/*.yaml`, each has a Cypher query + headline template
+  - Add `GET /api/scans/:id/correlations` endpoint
+
+### Phase 4 — React UI + WebSocket + scheduling
+- Replace placeholder `ui/src/App.tsx` with real pages:
+  - `Scans.tsx` — scan list + launch form
+  - `ScanDetail.tsx` — real-time progress via WebSocket, findings table
+  - `GraphView.tsx` — Cytoscape.js interactive graph from `GET /api/scans/:id/graph`
+- Add `GET /api/scans/:id/ws` WebSocket endpoint to Go API (stream engine events)
+- `vite build` output goes to `web/static/` (embedded into Go binary via `go:embed`)
+- Continuous monitoring: cron re-scans + delta detection
+
+---
+
+## Adding a New Worker
+
+1. Create `workers/<name>/main.go` — implement the `base.Worker` interface:
+   ```go
+   type Worker interface {
+       Name() string                                                    // e.g. "http"
+       Subject() string                                                 // e.g. natsconn.SubjectJobHTTP
+       Process(ctx context.Context, job model.JobMsg) ([]model.Finding, error)
+   }
+   ```
+2. Call `base.Run(ctx, natsURL, &myWorker{}, log)` from `main()`
+3. Create `workers/<name>/Dockerfile` (copy `workers/dns/Dockerfile`, change build path)
+4. Add the service to `docker-compose.yml` with resource limits
+5. Add the new subject constant to `internal/natsconn/subjects.go`
+6. Add the label → subject mapping to `natsconn.LabelSubjects`
+
+The worker receives jobs automatically — no engine changes needed.
+
+---
+
+## Config (`config.example.yaml`)
+
+```yaml
+neo4j:
+  uri: bolt://localhost:7687
+  username: neo4j
+  password: changeme
+  database: neo4j
+nats:
+  url: nats://localhost:4222
+api:
+  port: 8080
+  admin_key: "generate with: openssl rand -base64 32"
+```
+
+Copy to `config.yaml` (gitignored) before running locally.
+
+---
+
+## Neo4j
+
+- Community Edition (single database, no multi-db)
+- Tenant isolation via `tenant_id` property on every node + query-level filtering
+- Constraints bootstrapped on startup: `<label>_uid_unique` for each node label
+- Neo4j Browser available at `http://localhost:7474` when running via Docker Compose
+- Useful Cypher for debugging:
+  ```cypher
+  MATCH (n) RETURN labels(n), count(n)   // node counts by label
+  MATCH (n)-[r]->(m) WHERE r.scan_id = "..." RETURN n,r,m LIMIT 100
+  MATCH path=(d:Domain)-[*1..6]->(c:CVE) RETURN path LIMIT 50
+  ```
