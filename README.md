@@ -4,6 +4,8 @@ Continuous threat exposure management platform. Seed it with a domain, IP, or AS
 
 Every finding is a node. Every causal relationship is a directed edge. The result is a queryable graph you can traverse from seed to CVE in a single query.
 
+**Early-stage implementation.** The core architecture, worker model, and repository layout are established. Additional connectors, processing stages, and production hardening are still in development. Read what follows as the design it is being built to, not a description of a finished system.
+
 ---
 
 ## How it works
