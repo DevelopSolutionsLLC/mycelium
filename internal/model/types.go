@@ -99,12 +99,15 @@ type TenantQuotas struct {
 }
 
 type Scan struct {
-	ID        string `json:"id"`
-	TenantID  string `json:"tenant_id"`
-	Seed      string `json:"seed"`
-	SeedType  string `json:"seed_type"`
-	Status    string `json:"status"`
-	NodeCount int    `json:"node_count"`
+	ID       string `json:"id"`
+	TenantID string `json:"tenant_id"`
+	Seed     string `json:"seed"`
+	SeedType string `json:"seed_type"`
+	// PassiveExternal lets the scan query third-party sources (crt.sh,
+	// subfinder's providers), which learn every name the scan asks about.
+	PassiveExternal bool   `json:"passive_external"`
+	Status          string `json:"status"`
+	NodeCount       int    `json:"node_count"`
 	// JobsDispatched and JobsDone drive completion: a running scan whose
 	// done count reaches its dispatched count is completed.
 	JobsDispatched int        `json:"jobs_dispatched"`

@@ -106,7 +106,7 @@ POST /api/tenants                  admin key — creates tenant, returns plain A
 POST /api/tenants/keys             admin key — adds API key to existing tenant
 POST /api/tenants/scope            admin key — {tenant_id, domains, cidrs}; seed-only when empty
 
-POST /api/scans                    tenant key — {seed, seed_type}
+POST /api/scans                    tenant key — {seed, seed_type, passive_external}; external workers (crt.sh, subfinder) only when passive_external
 GET  /api/scans                    tenant key — list scans
 GET  /api/scans/:id                tenant key — status, node count, jobs dispatched/done
 GET  /api/scans/:id/graph          tenant key — nodes + edges for this scan (for graph viz)
