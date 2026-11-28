@@ -87,14 +87,18 @@ type TenantQuotas struct {
 }
 
 type Scan struct {
-	ID        string     `json:"id"`
-	TenantID  string     `json:"tenant_id"`
-	Seed      string     `json:"seed"`
-	SeedType  string     `json:"seed_type"`
-	Status    string     `json:"status"`
-	NodeCount int        `json:"node_count"`
-	StartedAt time.Time  `json:"started_at"`
-	EndedAt   *time.Time `json:"ended_at,omitempty"`
+	ID        string `json:"id"`
+	TenantID  string `json:"tenant_id"`
+	Seed      string `json:"seed"`
+	SeedType  string `json:"seed_type"`
+	Status    string `json:"status"`
+	NodeCount int    `json:"node_count"`
+	// JobsDispatched and JobsDone drive completion: a running scan whose
+	// done count reaches its dispatched count is completed.
+	JobsDispatched int        `json:"jobs_dispatched"`
+	JobsDone       int        `json:"jobs_done"`
+	StartedAt      time.Time  `json:"started_at"`
+	EndedAt        *time.Time `json:"ended_at,omitempty"`
 }
 
 const (

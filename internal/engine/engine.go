@@ -15,6 +15,9 @@ type Graph interface {
 	MergeNode(ctx context.Context, n model.Node) error
 	MergeFindings(ctx context.Context, findings []model.Finding) error
 	ObserveNode(ctx context.Context, scanID string, n model.Node) (bool, error)
+	AddJobs(ctx context.Context, scanID string, n int) error
+	FinishJobs(ctx context.Context, scanID string, n int) (bool, error)
+	FailIdleScans(ctx context.Context, cutoff time.Time) (int, error)
 }
 
 // Bus is the part of the message bus the engine uses.
@@ -22,6 +25,10 @@ type Bus interface {
 	PublishJob(ctx context.Context, subject string, job model.JobMsg) error
 	SubscribeResults(ctx context.Context, consumerName string, handler func(model.ResultMsg)) error
 }
+
+// IdleTimeout is how long a running scan may go without job activity
+// before the watchdog marks it errored.
+const IdleTimeout = 15 * time.Minute
 
 // Engine merges worker results into the graph and dispatches follow-up jobs.
 type Engine struct {
@@ -35,10 +42,41 @@ func New(g Graph, n Bus, log *slog.Logger) *Engine {
 	return &Engine{graph: g, nats: n, log: log}
 }
 
+// watchIdle marks scans errored when their jobs stop reporting, as when a
+// worker dies holding a job that exhausts its deliveries.
+func (e *Engine) watchIdle(ctx context.Context) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-t.C:
+			n, err := e.graph.FailIdleScans(ctx, now.Add(-IdleTimeout))
+			if err != nil {
+				e.log.Error("fail idle scans", "err", err)
+			} else if n > 0 {
+				e.log.Warn("idle scans marked error", "count", n, "idle", IdleTimeout)
+			}
+		}
+	}
+}
+
+// finish counts n jobs done for a scan and logs when that completes it.
+func (e *Engine) finish(ctx context.Context, scanID string, n int) {
+	done, err := e.graph.FinishJobs(ctx, scanID, n)
+	if err != nil {
+		e.log.Error("finish jobs", "scan", scanID, "err", err)
+	} else if done {
+		e.log.Info("scan completed", "scan", scanID)
+	}
+}
+
 // Start begins consuming results from NATS and processing them.
 // Blocks until ctx is cancelled.
 func (e *Engine) Start(ctx context.Context) error {
 	e.log.Info("engine started")
+	go e.watchIdle(ctx)
 	return e.nats.SubscribeResults(ctx, "engine", func(result model.ResultMsg) {
 		e.handleResult(ctx, result)
 	})
@@ -61,9 +99,14 @@ func (e *Engine) Seed(ctx context.Context, scan model.Scan) {
 		return
 	}
 	e.dispatchJobs(ctx, scan.ID, seedNode, true)
+	// Completes a scan whose seed has no worker; otherwise a no-op.
+	e.finish(ctx, scan.ID, 0)
 }
 
+// handleResult merges one job's result. The job is counted done last, so
+// the follow-up jobs it dispatches are counted before the scan can complete.
 func (e *Engine) handleResult(ctx context.Context, result model.ResultMsg) {
+	defer e.finish(ctx, result.ScanID, 1)
 	if result.Error != "" {
 		e.log.Warn("worker error", "worker", result.Worker, "scan", result.ScanID, "err", result.Error)
 		return
@@ -109,6 +152,11 @@ func (e *Engine) dispatchJobs(ctx context.Context, scanID string, n model.Node, 
 		}
 		return
 	}
+	// Counted before publishing so a fast result cannot complete the scan.
+	if err := e.graph.AddJobs(ctx, scanID, len(subjects)); err != nil {
+		e.log.Error("count jobs", "scan", scanID, "err", err)
+		return
+	}
 	for _, subject := range subjects {
 		job := model.JobMsg{
 			JobID:    uuid.New().String(),
@@ -118,6 +166,7 @@ func (e *Engine) dispatchJobs(ctx context.Context, scanID string, n model.Node, 
 		}
 		if err := e.nats.PublishJob(ctx, subject, job); err != nil {
 			e.log.Error("publish job", "subject", subject, "err", err)
+			e.finish(ctx, scanID, 1)
 		} else {
 			e.log.Debug("dispatched job", "subject", subject, "node", n.Value, "scan", scanID)
 		}

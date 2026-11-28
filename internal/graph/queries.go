@@ -15,7 +15,8 @@ func (c *Client) CreateScan(ctx context.Context, s model.Scan) error {
 		 CREATE (s:Scan {
 		   id: $id, seed: $seed, seed_type: $seedType,
 		   status: $status, node_count: 0,
-		   started_at: $startedAt, tenant_id: $tid
+		   jobs_dispatched: 0, jobs_done: 0,
+		   started_at: $startedAt, updated_at: $startedAt, tenant_id: $tid
 		 })
 		 CREATE (t)-[:OWNS]->(s)`,
 		map[string]any{
@@ -120,6 +121,67 @@ func (c *Client) ObserveNode(ctx context.Context, scanID string, n model.Node) (
 	return created > 0, nil
 }
 
+// AddJobs counts n jobs as dispatched for a scan. The engine calls it
+// before publishing, so a fast result cannot complete the scan early.
+func (c *Client) AddJobs(ctx context.Context, scanID string, n int) error {
+	_, err := neo4j.ExecuteQuery(ctx, c.driver,
+		`MATCH (s:Scan {id: $id})
+		 SET s.jobs_dispatched = coalesce(s.jobs_dispatched, 0) + $n, s.updated_at = $now`,
+		map[string]any{"id": scanID, "n": n, "now": time.Now().Unix()},
+		neo4j.EagerResultTransformer,
+		neo4j.ExecuteQueryWithDatabase(c.database),
+	)
+	return err
+}
+
+// FinishJobs counts n jobs as done and, in the same query, marks a running
+// scan completed once every dispatched job is done. It reports whether
+// this call completed the scan. n may be 0 to only check completion.
+func (c *Client) FinishJobs(ctx context.Context, scanID string, n int) (bool, error) {
+	result, err := neo4j.ExecuteQuery(ctx, c.driver,
+		`MATCH (s:Scan {id: $id})
+		 SET s.jobs_done = coalesce(s.jobs_done, 0) + $n, s.updated_at = $now
+		 WITH s
+		 WHERE s.status = $running AND s.jobs_done >= coalesce(s.jobs_dispatched, 0)
+		 SET s.status = $completed, s.ended_at = $now
+		 RETURN count(s) AS completed`,
+		map[string]any{
+			"id": scanID, "n": n, "now": time.Now().Unix(),
+			"running": model.ScanStatusRunning, "completed": model.ScanStatusCompleted,
+		},
+		neo4j.EagerResultTransformer,
+		neo4j.ExecuteQueryWithDatabase(c.database),
+	)
+	if err != nil || len(result.Records) == 0 {
+		return false, err
+	}
+	done, _, _ := neo4j.GetRecordValue[int64](result.Records[0], "completed")
+	return done > 0, nil
+}
+
+// FailIdleScans marks running scans with no job activity since before
+// cutoff as errored (a job whose worker died never reports) and returns
+// how many it marked.
+func (c *Client) FailIdleScans(ctx context.Context, cutoff time.Time) (int, error) {
+	result, err := neo4j.ExecuteQuery(ctx, c.driver,
+		`MATCH (s:Scan {status: $running})
+		 WHERE coalesce(s.updated_at, s.started_at) < $cutoff
+		 SET s.status = $failed, s.ended_at = $now
+		 RETURN count(s) AS failed`,
+		map[string]any{
+			"running": model.ScanStatusRunning, "failed": model.ScanStatusError,
+			"cutoff": cutoff.Unix(), "now": time.Now().Unix(),
+		},
+		neo4j.EagerResultTransformer,
+		neo4j.ExecuteQueryWithDatabase(c.database),
+	)
+	if err != nil || len(result.Records) == 0 {
+		return 0, err
+	}
+	n, _, _ := neo4j.GetRecordValue[int64](result.Records[0], "failed")
+	return int(n), nil
+}
+
 // GraphResult holds the raw node/edge data for the scan graph endpoint.
 type GraphResult struct {
 	Nodes []map[string]any `json:"nodes"`
@@ -186,6 +248,12 @@ func recordToScan(rec *neo4j.Record, tenantID string) (*model.Scan, error) {
 	s.Status, _ = node.Props["status"].(string)
 	if nc, ok := node.Props["node_count"].(int64); ok {
 		s.NodeCount = int(nc)
+	}
+	if v, ok := node.Props["jobs_dispatched"].(int64); ok {
+		s.JobsDispatched = int(v)
+	}
+	if v, ok := node.Props["jobs_done"].(int64); ok {
+		s.JobsDone = int(v)
 	}
 	if ts, ok := node.Props["started_at"].(int64); ok {
 		s.StartedAt = time.Unix(ts, 0)

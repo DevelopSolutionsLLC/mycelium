@@ -7,6 +7,7 @@ import (
 	"sort"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/DevelopSolutionsLLC/mycelium/internal/model"
 )
@@ -17,11 +18,13 @@ type fakeGraph struct {
 	edges    []model.Edge
 	counts   map[string]int
 	observed map[string]bool
-	maxNodes int // 0 = unlimited, as Tenant.max_nodes_per_scan
+	maxNodes int            // 0 = unlimited, as Tenant.max_nodes_per_scan
+	jobs     map[string]int // dispatched minus done, per scan
+	finished map[string]bool
 }
 
 func newFakeGraph() *fakeGraph {
-	return &fakeGraph{nodes: map[string]model.Node{}, counts: map[string]int{}, observed: map[string]bool{}}
+	return &fakeGraph{nodes: map[string]model.Node{}, counts: map[string]int{}, observed: map[string]bool{}, jobs: map[string]int{}, finished: map[string]bool{}}
 }
 
 func (g *fakeGraph) MergeNode(_ context.Context, n model.Node) error {
@@ -54,6 +57,26 @@ func (g *fakeGraph) ObserveNode(_ context.Context, scanID string, n model.Node) 
 	g.counts[scanID]++
 	return true, nil
 }
+
+func (g *fakeGraph) AddJobs(_ context.Context, scanID string, n int) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.jobs[scanID] += n
+	return nil
+}
+
+func (g *fakeGraph) FinishJobs(_ context.Context, scanID string, n int) (bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.jobs[scanID] -= n
+	if g.jobs[scanID] <= 0 && !g.finished[scanID] {
+		g.finished[scanID] = true
+		return true, nil
+	}
+	return false, nil
+}
+
+func (g *fakeGraph) FailIdleScans(context.Context, time.Time) (int, error) { return 0, nil }
 
 type published struct {
 	subject string
@@ -181,5 +204,33 @@ func TestHandleResultIgnoresWorkerError(t *testing.T) {
 	})
 	if len(g.nodes) != 0 || len(b.jobs) != 0 {
 		t.Errorf("error result merged %d nodes and dispatched %d jobs", len(g.nodes), len(b.jobs))
+	}
+}
+
+func TestScanCompletesWhenEveryJobReports(t *testing.T) {
+	e, g, b := newTestEngine()
+	ctx := context.Background()
+	e.Seed(ctx, model.Scan{ID: "s1", TenantID: "t1", Seed: "example.com", SeedType: "Domain"})
+	if g.finished["s1"] {
+		t.Fatal("completed with the seed job outstanding")
+	}
+	seedJob := b.jobs[0].job
+	host := model.Node{Label: "Hostname", Value: "www.example.com", TenantID: "t1"}
+	e.handleResult(ctx, model.ResultMsg{JobID: seedJob.JobID, ScanID: "s1", Worker: "dns",
+		Findings: []model.Finding{{Nodes: []model.Node{host}}}})
+	if g.finished["s1"] {
+		t.Fatal("completed with the follow-up job outstanding")
+	}
+	e.handleResult(ctx, model.ResultMsg{ScanID: "s1", Worker: "dns", Error: "no such host"})
+	if !g.finished["s1"] {
+		t.Fatalf("not completed after all jobs reported (outstanding %d)", g.jobs["s1"])
+	}
+}
+
+func TestSeedWithoutWorkerCompletes(t *testing.T) {
+	e, g, _ := newTestEngine()
+	e.Seed(context.Background(), model.Scan{ID: "s1", TenantID: "t1", Seed: "192.0.2.1", SeedType: "IP"})
+	if !g.finished["s1"] {
+		t.Error("scan with no routable seed did not complete")
 	}
 }
