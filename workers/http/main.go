@@ -1,5 +1,10 @@
-// Command http probes in-scope hosts over HTTPS and HTTP and records the
-// response and the TLS certificate.
+// Embedded devices (HP printers) serve certificates with negative serials,
+// which Go 1.23+ refuses to parse.
+//
+//go:debug x509negativeserial=1
+
+// Command http probes in-scope hosts over HTTPS and HTTP on 443, 80, 8443
+// and 8080 and records the response and the TLS certificate.
 package main
 
 import (
@@ -35,20 +40,39 @@ const (
 
 var titleRE = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 
+type target struct {
+	scheme string
+	port   int
+}
+
+// defaultTargets puts the common admin ports after the standard ones.
+var defaultTargets = []target{{"https", 443}, {"http", 80}, {"https", 8443}, {"http", 8080}}
+
 type httpWorker struct {
-	client    *http.Client
-	httpsPort int
-	httpPort  int
+	client  *http.Client
+	targets []target
+}
+
+// probeTLS accepts every suite Go implements: Go 1.22+ drops RSA key
+// exchange from its defaults, which embedded devices often still require.
+func probeTLS() *tls.Config {
+	var ids []uint16
+	for _, cs := range append(tls.CipherSuites(), tls.InsecureCipherSuites()...) {
+		ids = append(ids, cs.ID)
+	}
+	return &tls.Config{
+		InsecureSkipVerify: true, //nolint:gosec // verified separately as tls_valid
+		MinVersion:         tls.VersionTLS10,
+		CipherSuites:       ids,
+	}
 }
 
 func newWorker(p dialPolicy) *httpWorker {
 	d := &net.Dialer{Timeout: 3 * time.Second}
 	tr := &http.Transport{
-		DialContext:         p.dialContext(d),
-		TLSHandshakeTimeout: 5 * time.Second,
-		// Self-signed and private-CA certificates are recorded too; the
-		// leaf is verified separately and stored as tls_valid.
-		TLSClientConfig:       &tls.Config{InsecureSkipVerify: true}, //nolint:gosec
+		DialContext:           p.dialContext(d),
+		TLSHandshakeTimeout:   5 * time.Second,
+		TLSClientConfig:       probeTLS(),
 		ResponseHeaderTimeout: 5 * time.Second,
 		// A pooled connection was dialled under another job's allow list.
 		DisableKeepAlives: true,
@@ -62,24 +86,20 @@ func newWorker(p dialPolicy) *httpWorker {
 				return http.ErrUseLastResponse
 			},
 		},
-		httpsPort: 443,
-		httpPort:  80,
+		targets: defaultTargets,
 	}
 }
 
 func (w *httpWorker) Name() string    { return "http" }
 func (w *httpWorker) Subject() string { return natsconn.SubjectJobHTTP }
 
-// Process probes HTTPS then HTTP. A host serving neither yields no
+// Process probes each target in order. A host serving neither yields no
 // findings and no error: most hosts do not run a web server.
 func (w *httpWorker) Process(ctx context.Context, job model.JobMsg) ([]model.Finding, error) {
 	host := strings.TrimSuffix(strings.ToLower(job.Node.Value), ".")
 	ctx = withAllow(ctx, job.Config[model.ConfigAllowCIDRs])
 	var findings []model.Finding
-	for _, t := range []struct {
-		scheme string
-		port   int
-	}{{"https", w.httpsPort}, {"http", w.httpPort}} {
+	for _, t := range w.targets {
 		if f, ok := w.probe(ctx, job, host, t.scheme, t.port); ok {
 			findings = append(findings, f)
 		}
@@ -126,6 +146,8 @@ func (w *httpWorker) probe(ctx context.Context, job model.JobMsg, host, scheme s
 	if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {
 		leaf := resp.TLS.PeerCertificates[0]
 		props["tls_valid"], props["tls_error"] = verify(host, resp.TLS.PeerCertificates)
+		props["tls_version"] = tls.VersionName(resp.TLS.Version)
+		props["tls_cipher"] = tls.CipherSuiteName(resp.TLS.CipherSuite)
 		cert := certNode(job.TenantID, leaf)
 		f.Nodes = append(f.Nodes, cert)
 		f.Edges = append(f.Edges, model.Edge{Type: "HAS_CERT", From: urlNode, To: cert})
