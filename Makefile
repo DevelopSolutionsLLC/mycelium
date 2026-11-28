@@ -50,6 +50,7 @@ neo4j-browser:
 build-local:
 	go build -o bin/myco ./cmd/myco
 	go build -o bin/worker-dns ./workers/dns
+	go build -o bin/worker-http ./workers/http
 
 # Run the API server locally (requires neo4j + nats running)
 run-local:

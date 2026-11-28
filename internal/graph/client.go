@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -69,7 +70,7 @@ func (c *Client) MergeNode(ctx context.Context, n model.Node) error {
 		"updated_at": time.Now().Unix(),
 	}
 	for k, v := range n.Properties {
-		props[k] = v
+		props[k] = wholeToInt(v)
 	}
 	cypher := fmt.Sprintf(
 		`MERGE (node:%s {uid: $uid}) SET node += $props`,
@@ -93,7 +94,7 @@ func (c *Client) MergeEdge(ctx context.Context, e model.Edge) error {
 	}
 	props := map[string]any{"updated_at": time.Now().Unix()}
 	for k, v := range e.Properties {
-		props[k] = v
+		props[k] = wholeToInt(v)
 	}
 	cypher := fmt.Sprintf(
 		`MATCH (from:%s {uid: $fromUID}), (to:%s {uid: $toUID})
@@ -128,4 +129,15 @@ func (c *Client) MergeFindings(ctx context.Context, findings []model.Finding) er
 		}
 	}
 	return nil
+}
+
+// wholeToInt turns a whole float64 into int64. Worker properties cross NATS
+// as JSON, which decodes every number as float64; stored as floats, a
+// status reads 200.0 and datetime({epochSeconds: ...}) rejects a timestamp.
+func wholeToInt(v any) any {
+	f, ok := v.(float64)
+	if !ok || f != math.Trunc(f) || math.Abs(f) > 1<<53 {
+		return v
+	}
+	return int64(f)
 }

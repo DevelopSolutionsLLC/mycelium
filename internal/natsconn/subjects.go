@@ -19,6 +19,6 @@ const (
 // A subject is listed only once its worker exists: a job with no consumer
 // stays queued, and a scan waiting on it never completes.
 var LabelSubjects = map[string][]string{
-	"Domain":   {SubjectJobDNS},
-	"Hostname": {SubjectJobDNS},
+	"Domain":   {SubjectJobDNS, SubjectJobHTTP},
+	"Hostname": {SubjectJobDNS, SubjectJobHTTP},
 }
