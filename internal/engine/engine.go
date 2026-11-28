@@ -37,6 +37,11 @@ func (e *Engine) Seed(ctx context.Context, scan model.Scan) {
 		Value:    scan.Seed,
 		TenantID: scan.TenantID,
 	}
+	// Edges from the seed MATCH it, so it must exist before any result lands.
+	if err := e.graph.MergeNode(ctx, seedNode); err != nil {
+		e.log.Error("merge seed node", "scan", scan.ID, "err", err)
+		return
+	}
 	e.dispatchJobs(ctx, scan.ID, seedNode, true)
 }
 
@@ -58,26 +63,36 @@ func (e *Engine) handleResult(ctx context.Context, result model.ResultMsg) {
 		}
 	}
 
+	// Decide novelty before merging: afterwards every node reads as seen.
+	var fresh []model.Node
+	checked := map[string]bool{}
+	for _, f := range result.Findings {
+		for _, n := range f.Nodes {
+			uid := n.UID()
+			if checked[uid] {
+				continue
+			}
+			checked[uid] = true
+			seen, err := e.graph.IsNodeSeen(ctx, uid)
+			if err != nil {
+				e.log.Error("check node seen", "uid", uid, "err", err)
+				continue
+			}
+			if !seen {
+				fresh = append(fresh, n)
+			}
+		}
+	}
+
 	if err := e.graph.MergeFindings(ctx, result.Findings); err != nil {
 		e.log.Error("merge findings", "scan", result.ScanID, "err", err)
 		return
 	}
 
-	// Dispatch downstream jobs for each newly seen node.
-	newNodes := 0
-	for _, f := range result.Findings {
-		for _, n := range f.Nodes {
-			seen, err := e.graph.IsNodeSeen(ctx, n.UID())
-			if err != nil {
-				e.log.Error("check node seen", "uid", n.UID(), "err", err)
-				continue
-			}
-			if !seen {
-				e.dispatchJobs(ctx, result.ScanID, n, false)
-				newNodes++
-			}
-		}
+	for _, n := range fresh {
+		e.dispatchJobs(ctx, result.ScanID, n, false)
 	}
+	newNodes := len(fresh)
 
 	if newNodes > 0 {
 		if err := e.graph.IncrementNodeCount(ctx, result.ScanID, newNodes); err != nil {
