@@ -21,10 +21,14 @@ type fakeGraph struct {
 	maxNodes int            // 0 = unlimited, as Tenant.max_nodes_per_scan
 	jobs     map[string]int // dispatched minus done, per scan
 	finished map[string]bool
+	inScope  map[string]bool // by scan|label|uid
+	scans    map[string]model.Scan
+	scope    model.TenantScope
 }
 
 func newFakeGraph() *fakeGraph {
-	return &fakeGraph{nodes: map[string]model.Node{}, counts: map[string]int{}, observed: map[string]bool{}, jobs: map[string]int{}, finished: map[string]bool{}}
+	return &fakeGraph{nodes: map[string]model.Node{}, counts: map[string]int{}, observed: map[string]bool{}, jobs: map[string]int{}, finished: map[string]bool{},
+		inScope: map[string]bool{}, scans: map[string]model.Scan{}}
 }
 
 func (g *fakeGraph) MergeNode(_ context.Context, n model.Node) error {
@@ -46,7 +50,13 @@ func (g *fakeGraph) MergeFindings(ctx context.Context, fs []model.Finding) error
 	return nil
 }
 
-func (g *fakeGraph) ObserveNode(_ context.Context, scanID string, n model.Node) (bool, error) {
+func (g *fakeGraph) ScanScope(_ context.Context, scanID string) (model.Scan, model.TenantScope, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.scans[scanID], g.scope, nil
+}
+
+func (g *fakeGraph) ObserveNode(_ context.Context, scanID string, n model.Node, in bool) (bool, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	key := scanID + "|" + n.Label + "|" + n.UID()
@@ -54,6 +64,7 @@ func (g *fakeGraph) ObserveNode(_ context.Context, scanID string, n model.Node) 
 		return false, nil
 	}
 	g.observed[key] = true
+	g.inScope[key] = in
 	g.counts[scanID]++
 	return true, nil
 }
@@ -118,11 +129,18 @@ func newTestEngine() (*Engine, *fakeGraph, *fakeBus) {
 	return New(g, b, slog.New(slog.NewTextHandler(io.Discard, nil))), g, b
 }
 
+// seed registers a scan with the fake graph and seeds it.
+func seed(e *Engine, g *fakeGraph, id, label, value string) {
+	scan := model.Scan{ID: id, TenantID: "t1", Seed: value, SeedType: label}
+	g.mu.Lock()
+	g.scans[id] = scan
+	g.mu.Unlock()
+	e.Seed(context.Background(), scan)
+}
+
 func TestSeedStoresSeedBeforeDispatch(t *testing.T) {
 	e, g, b := newTestEngine()
-	scan := model.Scan{ID: "s1", TenantID: "t1", Seed: "example.com", SeedType: "Domain"}
-
-	e.Seed(context.Background(), scan)
+	seed(e, g, "s1", "Domain", "example.com")
 
 	if _, ok := g.nodes["t1:example.com"]; !ok {
 		t.Fatal("seed node not stored")
@@ -138,8 +156,9 @@ func TestHandleResultDispatchesNodesNewToTheScan(t *testing.T) {
 	seed := model.Node{Label: "Domain", Value: "example.com", TenantID: "t1"}
 	known := model.Node{Label: "IP", Value: "192.0.2.1", TenantID: "t1"}
 	fresh := model.Node{Label: "Hostname", Value: "ns1.example.com", TenantID: "t1"}
-	_, _ = g.ObserveNode(ctx, "s1", seed)
-	_, _ = g.ObserveNode(ctx, "s1", known)
+	g.scans["s1"] = model.Scan{ID: "s1", Seed: "example.com", SeedType: "Domain"}
+	_, _ = g.ObserveNode(ctx, "s1", seed, true)
+	_, _ = g.ObserveNode(ctx, "s1", known, true)
 
 	e.handleResult(ctx, model.ResultMsg{
 		ScanID: "s1", TenantID: "t1", Worker: "dns",
@@ -168,7 +187,7 @@ func TestHandleResultDispatchesNodesNewToTheScan(t *testing.T) {
 func TestSecondScanDispatchesAgain(t *testing.T) {
 	e, g, b := newTestEngine()
 	for _, id := range []string{"s1", "s2"} {
-		e.Seed(context.Background(), model.Scan{ID: id, TenantID: "t1", Seed: "example.com", SeedType: "Domain"})
+		seed(e, g, id, "Domain", "example.com")
 	}
 	if got := b.subjectsFor("example.com"); len(got) != 2 {
 		t.Errorf("seed dispatched %d times across two scans, want 2", len(got))
@@ -181,17 +200,16 @@ func TestSecondScanDispatchesAgain(t *testing.T) {
 func TestQuotaStopsDispatch(t *testing.T) {
 	e, g, b := newTestEngine()
 	g.maxNodes = 2
-	seed := model.Node{Label: "Domain", Value: "example.com", TenantID: "t1"}
-	e.Seed(context.Background(), model.Scan{ID: "s1", TenantID: "t1", Seed: seed.Value, SeedType: seed.Label})
+	seed(e, g, "s1", "Domain", "example.com")
 	var f model.Finding
-	for _, v := range []string{"192.0.2.1", "192.0.2.2", "192.0.2.3"} {
+	for _, v := range []string{"a.example.com", "b.example.com", "c.example.com"} {
 		f.Nodes = append(f.Nodes, model.Node{Label: "Hostname", Value: v, TenantID: "t1"})
 	}
 	e.handleResult(context.Background(), model.ResultMsg{ScanID: "s1", Worker: "dns", Findings: []model.Finding{f}})
 	if g.counts["s1"] != 2 {
 		t.Errorf("node count = %d, want the quota 2", g.counts["s1"])
 	}
-	if got := len(b.subjectsFor("192.0.2.2")) + len(b.subjectsFor("192.0.2.3")); got != 0 {
+	if got := len(b.subjectsFor("b.example.com")) + len(b.subjectsFor("c.example.com")); got != 0 {
 		t.Errorf("%d jobs dispatched past the quota", got)
 	}
 }
@@ -210,7 +228,7 @@ func TestHandleResultIgnoresWorkerError(t *testing.T) {
 func TestScanCompletesWhenEveryJobReports(t *testing.T) {
 	e, g, b := newTestEngine()
 	ctx := context.Background()
-	e.Seed(ctx, model.Scan{ID: "s1", TenantID: "t1", Seed: "example.com", SeedType: "Domain"})
+	seed(e, g, "s1", "Domain", "example.com")
 	if g.finished["s1"] {
 		t.Fatal("completed with the seed job outstanding")
 	}
@@ -229,8 +247,33 @@ func TestScanCompletesWhenEveryJobReports(t *testing.T) {
 
 func TestSeedWithoutWorkerCompletes(t *testing.T) {
 	e, g, _ := newTestEngine()
-	e.Seed(context.Background(), model.Scan{ID: "s1", TenantID: "t1", Seed: "192.0.2.1", SeedType: "IP"})
+	seed(e, g, "s1", "IP", "192.0.2.1")
 	if !g.finished["s1"] {
 		t.Error("scan with no routable seed did not complete")
+	}
+}
+
+func TestOutOfScopeNodesAreRecordedNotDispatched(t *testing.T) {
+	e, g, b := newTestEngine()
+	g.scope = model.TenantScope{CIDRs: []string{"192.168.101.0/24"}}
+	seed(e, g, "s1", "Domain", "example.com")
+	mx := model.Node{Label: "Hostname", Value: "aspmx.l.google.com", TenantID: "t1"}
+	www := model.Node{Label: "Hostname", Value: "www.example.com", TenantID: "t1"}
+	e.handleResult(context.Background(), model.ResultMsg{ScanID: "s1", Worker: "dns",
+		Findings: []model.Finding{{Nodes: []model.Node{mx, www}}}})
+
+	if got := b.subjectsFor(mx.Value); len(got) != 0 {
+		t.Errorf("third-party MX dispatched to %v", got)
+	}
+	if g.inScope["s1|Hostname|"+mx.UID()] {
+		t.Error("third-party MX recorded in scope")
+	}
+	if got := b.subjectsFor(www.Value); len(got) != 1 {
+		t.Fatalf("in-scope host dispatched %d times, want once", len(got))
+	}
+	for _, p := range b.jobs {
+		if got := p.job.Config[model.ConfigAllowCIDRs]; got != "192.168.101.0/24" {
+			t.Errorf("job for %s carries allow_cidrs %q", p.job.Node.Value, got)
+		}
 	}
 }

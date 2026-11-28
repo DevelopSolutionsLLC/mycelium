@@ -72,7 +72,8 @@ Workers only know about NATS.
 | `internal/model` | Shared types: Node, Edge, Finding, JobMsg, ResultMsg, Tenant, Scan |
 | `internal/graph` | Neo4j client — MergeNode, MergeEdge, tenant/scan CRUD, graph queries |
 | `internal/natsconn` | NATS JetStream client — stream setup, typed pub/sub |
-| `internal/engine` | Result consumer, dedup via IsNodeSeen, downstream job dispatch |
+| `internal/engine` | Result consumer, per-scan novelty via ObserveNode, scope check, job counting and completion, downstream dispatch |
+| `internal/scope` | Domain-suffix and CIDR scope; decides which nodes a scan may dispatch |
 | `internal/api` | Chi router, API-key auth middleware, REST endpoints |
 | `internal/config` | YAML config loader |
 | `workers/base` | Worker interface + Run() harness all workers embed |
@@ -91,7 +92,8 @@ Workers only know about NATS.
 
 - Every node in Neo4j has a `tenant_id` property and a `uid = tenant_id:value` unique key
 - Every API request carries `Authorization: Bearer <api_key>`; middleware hashes it (SHA-256) and looks up the tenant
-- Admin endpoints (`POST /api/tenants`, `POST /api/tenants/keys`) require a separate static `admin_key` from config
+- Admin endpoints (`POST /api/tenants`, `POST /api/tenants/keys`, `POST /api/tenants/scope`) require a separate static `admin_key` from config
+- A scan dispatches only nodes inside its seed or the tenant's scope; jobs carry the allowed CIDRs in `Config["allow_cidrs"]` for workers that dial
 - NATS messages carry `tenant_id`; workers echo it back in results — they never validate it
 
 ---
@@ -102,10 +104,11 @@ Workers only know about NATS.
 GET  /api/health                   no auth
 POST /api/tenants                  admin key — creates tenant, returns plain API key (shown once)
 POST /api/tenants/keys             admin key — adds API key to existing tenant
+POST /api/tenants/scope            admin key — {tenant_id, domains, cidrs}; seed-only when empty
 
 POST /api/scans                    tenant key — {seed, seed_type}
 GET  /api/scans                    tenant key — list scans
-GET  /api/scans/:id                tenant key — scan status + node count
+GET  /api/scans/:id                tenant key — status, node count, jobs dispatched/done
 GET  /api/scans/:id/graph          tenant key — nodes + edges for this scan (for graph viz)
 ```
 
@@ -197,7 +200,10 @@ launchctl load  ~/Library/LaunchAgents/com.github.actions.runner.plist    # star
 5. Add the new subject constant to `internal/natsconn/subjects.go`
 6. Add the label → subject mapping to `natsconn.LabelSubjects`
 
-The worker receives jobs automatically — no engine changes needed.
+The worker receives jobs automatically. List a subject in `LabelSubjects` only
+once its worker exists: a job with no consumer never reports, so its scan
+never completes. A worker whose jobs can outlast the 1-minute AckWait
+implements `base.AckWaiter`.
 
 ---
 

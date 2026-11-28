@@ -55,6 +55,10 @@ type Finding struct {
 	Edges []Edge `json:"edges"`
 }
 
+// ConfigAllowCIDRs is the JobMsg.Config key listing, comma-separated, the
+// private prefixes a worker may connect to for this job.
+const ConfigAllowCIDRs = "allow_cidrs"
+
 type JobMsg struct {
 	JobID    string            `json:"job_id"`
 	ScanID   string            `json:"scan_id"`
@@ -78,6 +82,14 @@ type Tenant struct {
 	Plan      string       `json:"plan"`
 	CreatedAt time.Time    `json:"created_at"`
 	Quotas    TenantQuotas `json:"quotas"`
+	Scope     TenantScope  `json:"scope"`
+}
+
+// TenantScope lists the domain suffixes and CIDRs a tenant's scans may
+// probe beyond each scan's own seed. Empty means the seed only.
+type TenantScope struct {
+	Domains []string `json:"domains"`
+	CIDRs   []string `json:"cidrs"`
 }
 
 type TenantQuotas struct {

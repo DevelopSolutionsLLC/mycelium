@@ -50,6 +50,7 @@ func (s *Server) buildRouter() *chi.Mux {
 		th := &tenantHandlers{graph: s.graph}
 		r.Post("/api/tenants", th.create)
 		r.Post("/api/tenants/keys", th.createKey)
+		r.Post("/api/tenants/scope", th.setScope)
 	})
 
 	// Tenant routes — protected by API key auth

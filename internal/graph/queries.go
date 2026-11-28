@@ -86,11 +86,11 @@ func (c *Client) UpdateScanStatus(ctx context.Context, scanID, status string) er
 	return err
 }
 
-// ObserveNode records that scanID found n, which must already be merged.
-// It returns true only the first time this scan observes n and while the
-// tenant's max_nodes_per_scan (0 = unlimited) is not reached; each true
-// adds one to the scan's node_count.
-func (c *Client) ObserveNode(ctx context.Context, scanID string, n model.Node) (bool, error) {
+// ObserveNode records that scanID found n, which must already be merged,
+// and whether n was inside the scan's scope. It returns true only the first
+// time this scan observes n and while the tenant's max_nodes_per_scan
+// (0 = unlimited) is not reached; each true adds one to node_count.
+func (c *Client) ObserveNode(ctx context.Context, scanID string, n model.Node, inScope bool) (bool, error) {
 	if !model.ValidLabels[n.Label] {
 		return false, fmt.Errorf("invalid node label: %q", n.Label)
 	}
@@ -101,13 +101,13 @@ func (c *Client) ObserveNode(ctx context.Context, scanID string, n model.Node) (
 		 WITH t, s, n, seen
 		 WHERE seen IS NULL
 		   AND (coalesce(t.max_nodes_per_scan, 0) = 0 OR s.node_count < t.max_nodes_per_scan)
-		 CREATE (s)-[:OBSERVED {at: $now}]->(n)
+		 CREATE (s)-[:OBSERVED {at: $now, in_scope: $inScope}]->(n)
 		 SET s.node_count = s.node_count + 1
 		 RETURN count(*) AS created`,
 		n.Label,
 	)
 	result, err := neo4j.ExecuteQuery(ctx, c.driver, cypher,
-		map[string]any{"scan": scanID, "uid": n.UID(), "now": time.Now().Unix()},
+		map[string]any{"scan": scanID, "uid": n.UID(), "now": time.Now().Unix(), "inScope": inScope},
 		neo4j.EagerResultTransformer,
 		neo4j.ExecuteQueryWithDatabase(c.database),
 	)
@@ -119,6 +119,32 @@ func (c *Client) ObserveNode(ctx context.Context, scanID string, n model.Node) (
 	}
 	created, _, _ := neo4j.GetRecordValue[int64](result.Records[0], "created")
 	return created > 0, nil
+}
+
+// ScanScope returns a scan and the scope of the tenant that owns it.
+func (c *Client) ScanScope(ctx context.Context, scanID string) (model.Scan, model.TenantScope, error) {
+	result, err := neo4j.ExecuteQuery(ctx, c.driver,
+		`MATCH (t:Tenant)-[:OWNS]->(s:Scan {id: $id})
+		 RETURN s, t.id AS tid, t.scope_domains AS domains, t.scope_cidrs AS cidrs`,
+		map[string]any{"id": scanID},
+		neo4j.EagerResultTransformer,
+		neo4j.ExecuteQueryWithDatabase(c.database),
+	)
+	if err != nil {
+		return model.Scan{}, model.TenantScope{}, err
+	}
+	if len(result.Records) == 0 {
+		return model.Scan{}, model.TenantScope{}, fmt.Errorf("scan %s not found", scanID)
+	}
+	rec := result.Records[0]
+	tid, _, _ := neo4j.GetRecordValue[string](rec, "tid")
+	scan, err := recordToScan(rec, tid)
+	if err != nil {
+		return model.Scan{}, model.TenantScope{}, err
+	}
+	d, _ := rec.Get("domains")
+	cs, _ := rec.Get("cidrs")
+	return *scan, model.TenantScope{Domains: stringList(d), CIDRs: stringList(cs)}, nil
 }
 
 // AddJobs counts n jobs as dispatched for a scan. The engine calls it
