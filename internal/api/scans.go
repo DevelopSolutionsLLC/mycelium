@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -54,8 +55,9 @@ func (h *scanHandlers) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Seed the engine asynchronously.
-	go h.engine.Seed(r.Context(), scan)
+	// Seed outlives the request: its context is cancelled once the
+	// response is written, which failed every job publish.
+	go h.engine.Seed(context.WithoutCancel(r.Context()), scan)
 
 	jsonOK(w, scan, http.StatusCreated)
 }
