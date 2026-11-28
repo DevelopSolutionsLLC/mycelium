@@ -161,7 +161,7 @@ launchctl load  ~/Library/LaunchAgents/com.github.actions.runner.plist    # star
 - Makefile control surface
 
 ### Phase 2 — COMPLETE: Core passive workers
-- `workers/http` — HTTPS then HTTP probe on 443/80 (pure Go `net/http`), no redirect following
+- `workers/http` — HTTPS and HTTP probe on 443, 80, 8443 and 8080 (pure Go `net/http`), no redirect following; offers legacy TLS suites and records `tls_version`/`tls_cipher`
   - Triggers on: `Domain`, `Hostname`, in-scope `IP`
   - Produces: `URL`, `Certificate`, `Service`, `Hostname` (certificate SANs)
   - Dials only public addresses and private ones inside the job's `allow_cidrs`; never loopback, link-local or its own networks

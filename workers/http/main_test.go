@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -86,7 +87,7 @@ func TestProcessRecordsResponseAndCertificate(t *testing.T) {
 	port, _ := strconv.Atoi(u.Port())
 
 	w := newWorker(dialPolicy{allowLoopback: true})
-	w.httpsPort, w.httpPort = port, 1 // nothing listens on port 1
+	w.targets = []target{{"https", port}, {"http", 1}} // nothing listens on port 1
 	host := model.Node{Label: "Hostname", Value: "127.0.0.1", TenantID: "t1"}
 	fs, err := w.Process(context.Background(), model.JobMsg{TenantID: "t1", Node: host})
 	if err != nil {
@@ -127,13 +128,38 @@ func TestProcessRecordsResponseAndCertificate(t *testing.T) {
 	}
 }
 
+// Embedded devices such as HP printers offer only RSA key exchange.
+func TestProcessNegotiatesRSAKeyExchange(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv.TLS = &tls.Config{
+		MaxVersion:   tls.VersionTLS12,
+		CipherSuites: []uint16{tls.TLS_RSA_WITH_AES_256_GCM_SHA384},
+	}
+	srv.StartTLS()
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	port, _ := strconv.Atoi(u.Port())
+
+	w := newWorker(dialPolicy{allowLoopback: true})
+	w.targets = []target{{"https", port}}
+	host := model.Node{Label: "IP", Value: "127.0.0.1", TenantID: "t1"}
+	fs, _ := w.Process(context.Background(), model.JobMsg{TenantID: "t1", Node: host})
+	if len(fs) != 1 {
+		t.Fatalf("%d findings, want 1", len(fs))
+	}
+	p := fs[0].Nodes[0].Properties
+	if p["tls_version"] != "TLS 1.2" || p["tls_cipher"] != "TLS_RSA_WITH_AES_256_GCM_SHA384" {
+		t.Errorf("tls properties %v %v", p["tls_version"], p["tls_cipher"])
+	}
+}
+
 func TestProcessRefusesLoopbackByDefault(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer srv.Close()
 	u, _ := url.Parse(srv.URL)
 	port, _ := strconv.Atoi(u.Port())
 	w := newWorker(dialPolicy{})
-	w.httpsPort, w.httpPort = port, port
+	w.targets = []target{{"https", port}, {"http", port}}
 	fs, _ := w.Process(context.Background(), model.JobMsg{Node: model.Node{Label: "Hostname", Value: "localhost"}})
 	if len(fs) != 0 {
 		t.Errorf("probed loopback: %d findings", len(fs))
