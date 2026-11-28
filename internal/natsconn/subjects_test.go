@@ -3,6 +3,7 @@ package natsconn
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DevelopSolutionsLLC/mycelium/internal/model"
 )
@@ -24,5 +25,19 @@ func TestNodeUID(t *testing.T) {
 	n := model.Node{Label: "Domain", Value: "example.com", TenantID: "t1"}
 	if got := n.UID(); got != "t1:example.com" {
 		t.Errorf("UID() = %q", got)
+	}
+}
+
+func TestJobConsumerConfigDefaultsAndOverrides(t *testing.T) {
+	d := jobConsumerConfig("jobs.dns", "dns-workers", JobOptions{})
+	if d.AckWait != DefaultJobOptions().AckWait || d.MaxDeliver != 3 {
+		t.Errorf("defaults: AckWait %v MaxDeliver %d", d.AckWait, d.MaxDeliver)
+	}
+	if d.FilterSubject != "jobs.dns" || d.Name != "dns-workers" {
+		t.Errorf("subject/name: %q %q", d.FilterSubject, d.Name)
+	}
+	o := jobConsumerConfig("jobs.subfinder", "subfinder-workers", JobOptions{AckWait: 6 * time.Minute, MaxDeliver: 2})
+	if o.AckWait != 6*time.Minute || o.MaxDeliver != 2 {
+		t.Errorf("override: AckWait %v MaxDeliver %d", o.AckWait, o.MaxDeliver)
 	}
 }
