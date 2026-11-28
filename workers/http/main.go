@@ -89,10 +89,7 @@ func (w *httpWorker) Process(ctx context.Context, job model.JobMsg) ([]model.Fin
 
 func (w *httpWorker) probe(ctx context.Context, job model.JobMsg, host, scheme string, port int) (model.Finding, bool) {
 	hostport := net.JoinHostPort(host, strconv.Itoa(port))
-	target := scheme + "://" + hostport + "/"
-	if (scheme == "https" && port == 443) || (scheme == "http" && port == 80) {
-		target = scheme + "://" + host + "/"
-	}
+	target := targetURL(scheme, host, port)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return model.Finding{}, false
@@ -144,6 +141,17 @@ func (w *httpWorker) probe(ctx context.Context, job model.JobMsg, host, scheme s
 	}
 	f.Nodes[0].Properties = props
 	return f, true
+}
+
+// targetURL omits the scheme's default port and brackets an IPv6 host.
+func targetURL(scheme, host string, port int) string {
+	if (scheme == "https" && port == 443) || (scheme == "http" && port == 80) {
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+		return scheme + "://" + host + "/"
+	}
+	return scheme + "://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/"
 }
 
 // verify checks the chain against the system roots for host.

@@ -162,7 +162,7 @@ launchctl load  ~/Library/LaunchAgents/com.github.actions.runner.plist    # star
 
 ### Phase 2 — COMPLETE: Core passive workers
 - `workers/http` — HTTPS then HTTP probe on 443/80 (pure Go `net/http`), no redirect following
-  - Triggers on: `Domain`, `Hostname`
+  - Triggers on: `Domain`, `Hostname`, in-scope `IP`
   - Produces: `URL`, `Certificate`, `Service`, `Hostname` (certificate SANs)
   - Dials only public addresses and private ones inside the job's `allow_cidrs`; never loopback, link-local or its own networks
 - `workers/certs` — crt.sh certificate transparency, one request per 15 s
