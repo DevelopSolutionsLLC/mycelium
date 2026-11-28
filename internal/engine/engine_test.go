@@ -227,6 +227,26 @@ func TestQuotaStopsDispatch(t *testing.T) {
 	}
 }
 
+// A consumer replaying its stream redelivers results for finished scans.
+func TestHandleResultDropsEndedScan(t *testing.T) {
+	e, g, b := newTestEngine()
+	ctx := context.Background()
+	g.scans["s1"] = model.Scan{ID: "s1", Seed: "example.com", SeedType: "Domain", Status: model.ScanStatusCompleted}
+	fresh := model.Node{Label: "Hostname", Value: "www.example.com", TenantID: "t1"}
+
+	e.handleResult(ctx, model.ResultMsg{
+		ScanID: "s1", TenantID: "t1", Worker: "dns",
+		Findings: []model.Finding{{Nodes: []model.Node{fresh}}},
+	})
+
+	if _, ok := g.nodes[fresh.UID()]; ok {
+		t.Error("finding merged for a completed scan")
+	}
+	if got := b.subjectsFor("www.example.com"); len(got) != 0 {
+		t.Errorf("completed scan dispatched %v", got)
+	}
+}
+
 func TestHandleResultIgnoresWorkerError(t *testing.T) {
 	e, g, b := newTestEngine()
 	e.handleResult(context.Background(), model.ResultMsg{

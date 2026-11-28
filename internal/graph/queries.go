@@ -161,15 +161,17 @@ func (c *Client) AddJobs(ctx context.Context, scanID string, n int) error {
 	return err
 }
 
-// FinishJobs counts n jobs as done and, in the same query, marks a running
-// scan completed once every dispatched job is done. It reports whether
-// this call completed the scan. n may be 0 to only check completion.
+// FinishJobs counts n jobs as done on a running scan and, in the same
+// query, marks it completed once every dispatched job is done. It reports
+// whether this call completed the scan. n may be 0 to only check
+// completion. A replayed result for a finished scan changes nothing.
 func (c *Client) FinishJobs(ctx context.Context, scanID string, n int) (bool, error) {
 	result, err := neo4j.ExecuteQuery(ctx, c.driver,
 		`MATCH (s:Scan {id: $id})
+		 WHERE s.status = $running
 		 SET s.jobs_done = coalesce(s.jobs_done, 0) + $n, s.updated_at = $now
 		 WITH s
-		 WHERE s.status = $running AND s.jobs_done >= coalesce(s.jobs_dispatched, 0)
+		 WHERE s.jobs_done >= coalesce(s.jobs_dispatched, 0)
 		 SET s.status = $completed, s.ended_at = $now
 		 RETURN count(s) AS completed`,
 		map[string]any{

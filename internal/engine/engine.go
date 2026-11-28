@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -69,6 +70,9 @@ func (e *Engine) policyFor(ctx context.Context, scanID string) (scanPolicy, erro
 	if err != nil {
 		return scanPolicy{}, err
 	}
+	if ended(scan.Status) {
+		return scanPolicy{}, errScanEnded
+	}
 	sc, err := scope.New(ts.Domains, ts.CIDRs)
 	if err != nil {
 		return scanPolicy{}, err
@@ -78,6 +82,18 @@ func (e *Engine) policyFor(ctx context.Context, scanID string) (scanPolicy, erro
 	e.scans[scanID] = p
 	e.mu.Unlock()
 	return p, nil
+}
+
+// errScanEnded rejects a result for a scan that is no longer running: a
+// replayed or late result must not merge findings or dispatch jobs.
+var errScanEnded = errors.New("scan has ended")
+
+func ended(status string) bool {
+	switch status {
+	case model.ScanStatusCompleted, model.ScanStatusStopped, model.ScanStatusError:
+		return true
+	}
+	return false
 }
 
 // watchIdle marks scans errored when their jobs stop reporting, as when a
@@ -95,6 +111,10 @@ func (e *Engine) watchIdle(ctx context.Context) {
 				e.log.Error("fail idle scans", "err", err)
 			} else if n > 0 {
 				e.log.Warn("idle scans marked error", "count", n, "idle", IdleTimeout)
+				// Drop cached policies so the failed scans' late results end.
+				e.mu.Lock()
+				clear(e.scans)
+				e.mu.Unlock()
 			}
 		}
 	}
@@ -162,6 +182,10 @@ func (e *Engine) handleResult(ctx context.Context, result model.ResultMsg) {
 
 	// Without a scope nothing may be dispatched, so nothing is merged.
 	p, err := e.policyFor(ctx, result.ScanID)
+	if errors.Is(err, errScanEnded) {
+		e.log.Debug("drop result for ended scan", "worker", result.Worker, "scan", result.ScanID)
+		return
+	}
 	if err != nil {
 		e.log.Error("load scan scope", "scan", result.ScanID, "err", err)
 		return
