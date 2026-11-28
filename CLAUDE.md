@@ -30,6 +30,13 @@ go run ./cmd/myco -config config.yaml  # start API server
 go run ./workers/dns -nats nats://localhost:4222
 ```
 
+**Test:**
+```bash
+gofmt -l cmd internal workers   # must print nothing; CI fails otherwise
+go test -race ./...             # unit tests (engine against fakes, workers against httptest/fake binaries)
+MYCELIUM_ADMIN_KEY=<admin_key> MYCELIUM_API_PORT=8080 bash scripts/smoke.sh example.com   # end to end on a running stack
+```
+
 **Build binaries:**
 ```bash
 go build ./...           # verify everything compiles
@@ -117,7 +124,8 @@ GET  /api/scans/:id/graph          tenant key — nodes + edges for this scan (f
 ## CI/CD + Mac Mini Deployment
 
 **Pipeline:** `.github/workflows/deploy.yml`
-- `test` job — runs on free GitHub ubuntu runners: `go build ./...` + `go vet ./...`
+- `test` job — runs on free GitHub ubuntu runners: `go build`, `go vet`, the gofmt check and `go test -race ./...`
+- `smoke` job — on the same runners: starts api, nats, neo4j and the dns and http workers with throwaway credentials, then runs `scripts/smoke.sh example.com`
 - `deploy` job — runs on the self-hosted Mac Mini (`runs-on: self-hosted`), only when started by hand (`workflow_dispatch` on `main`): deployed workers can reach the home network
   - Writes `config.yaml` from GitHub Secrets (`NEO4J_PASSWORD`, `MYCELIUM_ADMIN_KEY`) and passes the same password to Compose as `NEO4J_PASS`
   - `docker compose build` → `docker compose up -d --remove-orphans`
@@ -152,19 +160,22 @@ launchctl load  ~/Library/LaunchAgents/com.github.actions.runner.plist    # star
 - `workers/base` harness, `workers/dns` (A/AAAA/MX/NS)
 - Makefile control surface
 
-### Phase 2 — NEXT: Core passive workers
-- `workers/http` — HTTP probe: status code, title, response headers, TLS cert extraction (pure Go `net/http`)
-  - Triggers on: `Hostname`, `IP`
-  - Produces: `URL`, `Certificate`, `Service`
-- `workers/certs` — crt.sh cert transparency API
-  - Triggers on: `Domain`
+### Phase 2 — COMPLETE: Core passive workers
+- `workers/http` — HTTPS then HTTP probe on 443/80 (pure Go `net/http`), no redirect following
+  - Triggers on: `Domain`, `Hostname`
+  - Produces: `URL`, `Certificate`, `Service`, `Hostname` (certificate SANs)
+  - Dials only public addresses and private ones inside the job's `allow_cidrs`; never loopback, link-local or its own networks
+- `workers/certs` — crt.sh certificate transparency, one request per 15 s
+  - Triggers on: `Domain`, `passive_external` scans only
   - Produces: `Hostname`, `Certificate`
-- `workers/subfinder` — subprocess wrapper around the `subfinder` binary
-  - Triggers on: `Domain`
+- `workers/subfinder` — subprocess wrapper around subfinder v2.17.0
+  - Triggers on: `Domain`, `passive_external` scans only
   - Produces: `Hostname`
-- Add each to `docker-compose.yml` with resource limits
+- Engine support: per-scan novelty, scope, completion, bounded redelivery, multi-part results
+- Not done: PTR lookups for in-scope IPs (#13)
 
 ### Phase 3 — Invasive tool workers + correlation engine
+- CIDR seeds (a `Network` label swept by nmap)
 - `workers/nmap` — subprocess wrapper, JSON output → `Port`, `Service` nodes
   - Needs `cap_add: [NET_RAW, NET_ADMIN]` in docker-compose.yml
 - `workers/nuclei` — subprocess wrapper, JSON output → `CVE` nodes

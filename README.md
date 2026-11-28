@@ -196,8 +196,13 @@ Plans: `free` (5 scans, 1K nodes), `pro` (50 scans, 50K nodes), `enterprise` (50
 ## Development
 
 ```bash
-# Run tests
-go test ./...
+# Run tests (CI also runs the gofmt check and the smoke test)
+gofmt -l cmd internal workers
+go test -race ./...
+
+# End-to-end check against a running stack: creates a tenant, scans,
+# waits for completion and checks counters and graph
+MYCELIUM_ADMIN_KEY=<admin_key> MYCELIUM_API_PORT=8080 bash scripts/smoke.sh example.com
 
 # Build everything
 go build ./...
