@@ -14,22 +14,43 @@ services:
         condition: service_healthy
       nats:
         condition: service_started
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: "256m"
     restart: unless-stopped
 
   nats:
-    image: nats:2-alpine
-    command: ["-js"]
+    image: nats:2.15.3-alpine
+    # Queued jobs and results survive a container recreate.
+    command: ["-js", "-sd", "/data"]
     ports:
       - "127.0.0.1:4222:4222"
+    volumes:
+      - nats_data:/data
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: "256m"
     restart: unless-stopped
 
   neo4j:
-    image: neo4j:5-community
+    image: neo4j:5.26.33-community
     ports:
       - "127.0.0.1:7474:7474"
       - "127.0.0.1:7687:7687"
     environment:
-      - NEO4J_AUTH=neo4j/${NEO4J_PASS:-changeme}
+      - NEO4J_AUTH=neo4j/${NEO4J_PASS:?set NEO4J_PASS in .env to the password in config.yaml}
+      # Heap plus page cache stay under the limit, leaving room for
+      # native memory; starting values, not measured under load.
+      - NEO4J_server_memory_heap_initial__size=512m
+      - NEO4J_server_memory_heap_max__size=1g
+      - NEO4J_server_memory_pagecache_size=512m
     volumes:
       - neo4j_data:/data
     healthcheck:
@@ -37,6 +58,11 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "2g"
     restart: unless-stopped
 
   worker-dns:
@@ -47,6 +73,9 @@ services:
       - NATS_URL=nats://nats:4222
     depends_on:
       - nats
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     deploy:
       replicas: 2
       resources:
@@ -76,3 +105,4 @@ services:
 
 volumes:
   neo4j_data:
+  nats_data:

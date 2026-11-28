@@ -118,8 +118,8 @@ GET  /api/scans/:id/graph          tenant key — nodes + edges for this scan (f
 
 **Pipeline:** `.github/workflows/deploy.yml`
 - `test` job — runs on free GitHub ubuntu runners: `go build ./...` + `go vet ./...`
-- `deploy` job — runs on the self-hosted Mac Mini (`runs-on: self-hosted`), triggers only on push to `main`
-  - Writes `config.yaml` from GitHub Secrets (`NEO4J_PASSWORD`, `MYCELIUM_ADMIN_KEY`)
+- `deploy` job — runs on the self-hosted Mac Mini (`runs-on: self-hosted`), only when started by hand (`workflow_dispatch` on `main`): deployed workers can reach the home network
+  - Writes `config.yaml` from GitHub Secrets (`NEO4J_PASSWORD`, `MYCELIUM_ADMIN_KEY`) and passes the same password to Compose as `NEO4J_PASS`
   - `docker compose build` → `docker compose up -d --remove-orphans`
   - Health check loop: polls `http://localhost:8080/api/health` up to 12× (60s total)
 
@@ -222,7 +222,16 @@ api:
   admin_key: "generate with: openssl rand -base64 32"
 ```
 
-Copy to `config.yaml` (gitignored) before running locally.
+Copy to `config.yaml` (gitignored) before running locally, and put the same
+Neo4j password in `.env` as `NEO4J_PASS` (gitignored); Compose refuses to
+start without it. `MYCELIUM_API_PORT` in `.env` moves the API off 8080.
+
+## Compose
+
+- Images are pinned: `nats:2.15.3-alpine`, `neo4j:5.26.33-community` (the 5.26 LTS line). Bump from release notes.
+- JetStream stores in the `nats_data` volume, so queued jobs survive a recreate. Subscribers recreate a consumer the server has lost.
+- Neo4j: heap 512m–1g, page cache 512m, container limit 2 GB. These are starting values, not measured under load.
+- API and workers run `read_only`, with `cap_drop: [ALL]` and `no-new-privileges`. Each has CPU and memory limits.
 
 ---
 
