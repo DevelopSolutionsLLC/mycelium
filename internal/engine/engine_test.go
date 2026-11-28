@@ -263,7 +263,7 @@ func TestScanCompletesWhenEveryJobReports(t *testing.T) {
 
 func TestSeedWithoutWorkerCompletes(t *testing.T) {
 	e, g, _ := newTestEngine()
-	seed(e, g, "s1", "IP", "192.0.2.1")
+	seed(e, g, "s1", "ASN", "AS64500") // no worker handles ASN
 	if !g.finished["s1"] {
 		t.Error("scan with no routable seed did not complete")
 	}

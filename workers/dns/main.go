@@ -23,6 +23,9 @@ func (w *dnsWorker) Name() string    { return "dns" }
 func (w *dnsWorker) Subject() string { return natsconn.SubjectJobDNS }
 
 func (w *dnsWorker) Process(ctx context.Context, job model.JobMsg) ([]model.Finding, error) {
+	if job.Node.Label == "IP" {
+		return w.reverse(ctx, job), nil
+	}
 	var findings []model.Finding
 
 	// A/AAAA records
@@ -92,6 +95,29 @@ func (w *dnsWorker) Process(ctx context.Context, job model.JobMsg) ([]model.Find
 	}
 
 	return findings, nil
+}
+
+// reverse records each PTR name of an IP as a Hostname that resolves to it.
+// A missing PTR record is the common case, not an error.
+func (w *dnsWorker) reverse(ctx context.Context, job model.JobMsg) []model.Finding {
+	names, err := w.resolver.LookupAddr(ctx, job.Node.Value)
+	if err != nil {
+		return nil
+	}
+	var findings []model.Finding
+	for _, name := range names {
+		host := strings.ToLower(strings.TrimSuffix(name, "."))
+		if host == "" {
+			continue
+		}
+		h := model.Node{Label: "Hostname", Value: host, TenantID: job.TenantID,
+			Properties: map[string]any{"from_ptr": true}}
+		findings = append(findings, model.Finding{
+			Nodes: []model.Node{h},
+			Edges: []model.Edge{{Type: "RESOLVES_TO", From: h, To: job.Node}},
+		})
+	}
+	return findings
 }
 
 func main() {
