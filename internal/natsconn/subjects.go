@@ -21,8 +21,9 @@ const (
 var LabelSubjects = map[string][]string{
 	"Domain":   {SubjectJobDNS, SubjectJobHTTP, SubjectJobCerts, SubjectJobSubfinder},
 	"Hostname": {SubjectJobDNS, SubjectJobHTTP},
-	// PTR lookups only; the engine dispatches an IP only inside the scope.
-	"IP": {SubjectJobDNS},
+	// PTR lookup and HTTP probe; the engine dispatches an IP only inside
+	// the scope, and the http worker dials private ones only in allow_cidrs.
+	"IP": {SubjectJobDNS, SubjectJobHTTP},
 }
 
 // ExternalSubjects are workers that send the node's name to a third party.

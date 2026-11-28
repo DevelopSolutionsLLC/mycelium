@@ -42,6 +42,25 @@ func TestDialPolicy(t *testing.T) {
 	}
 }
 
+func TestTargetURL(t *testing.T) {
+	cases := []struct {
+		scheme, host string
+		port         int
+		want         string
+	}{
+		{"https", "example.com", 443, "https://example.com/"},
+		{"http", "192.168.101.5", 80, "http://192.168.101.5/"},
+		{"https", "2001:db8::1", 443, "https://[2001:db8::1]/"},
+		{"https", "127.0.0.1", 8443, "https://127.0.0.1:8443/"},
+		{"http", "2001:db8::1", 8080, "http://[2001:db8::1]:8080/"},
+	}
+	for _, c := range cases {
+		if got := targetURL(c.scheme, c.host, c.port); got != c.want {
+			t.Errorf("targetURL(%s, %s, %d) = %q, want %q", c.scheme, c.host, c.port, got, c.want)
+		}
+	}
+}
+
 func TestTitle(t *testing.T) {
 	cases := map[string]string{
 		"<html><head><TITLE lang=en>\n  pfSense &amp; Co\n</TITLE>": "pfSense & Co",
