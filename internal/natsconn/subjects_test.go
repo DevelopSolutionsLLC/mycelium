@@ -36,6 +36,10 @@ func TestJobConsumerConfigDefaultsAndOverrides(t *testing.T) {
 	if d.FilterSubject != "jobs.dns" || d.Name != "dns-workers" {
 		t.Errorf("subject/name: %q %q", d.FilterSubject, d.Name)
 	}
+	// Without Durable the server deletes the consumer after 5 s idle.
+	if d.Durable != d.Name || d.InactiveThreshold != 0 {
+		t.Errorf("durable %q inactive %v", d.Durable, d.InactiveThreshold)
+	}
 	o := jobConsumerConfig("jobs.subfinder", "subfinder-workers", JobOptions{AckWait: 6 * time.Minute, MaxDeliver: 2})
 	if o.AckWait != 6*time.Minute || o.MaxDeliver != 2 {
 		t.Errorf("override: AckWait %v MaxDeliver %d", o.AckWait, o.MaxDeliver)

@@ -240,7 +240,7 @@ start without it. `MYCELIUM_API_PORT` in `.env` moves the API off 8080.
 ## Compose
 
 - Images are pinned: `nats:2.15.3-alpine`, `neo4j:5.26.33-community` (the 5.26 LTS line). Bump from release notes.
-- JetStream stores in the `nats_data` volume, so queued jobs survive a recreate. Subscribers recreate a consumer the server has lost.
+- JetStream stores in the `nats_data` volume, so queued jobs survive a recreate. Consumers are durable (`Durable` equals `Name`); without it the server deletes a consumer after 5 s with no pull. A subscriber replaces an ephemeral consumer of the same name and recreates one the server has lost. Job consumers pull one message at a time so a queued job cannot outlive AckWait. The engine drops results for scans that are no longer running, since a recreated consumer replays its stream.
 - Neo4j: heap 512m–1g, page cache 512m, container limit 2 GB. These are starting values, not measured under load.
 - API and workers run `read_only`, with `cap_drop: [ALL]` and `no-new-privileges`. Each has CPU and memory limits.
 

@@ -62,6 +62,7 @@ func jobConsumerConfig(subject, name string, o JobOptions) jetstream.ConsumerCon
 	}
 	return jetstream.ConsumerConfig{
 		Name:          name,
+		Durable:       name,
 		FilterSubject: subject,
 		AckPolicy:     jetstream.AckExplicitPolicy,
 		AckWait:       o.AckWait,
@@ -104,8 +105,8 @@ func (c *Client) PublishJob(ctx context.Context, subject string, job model.JobMs
 // SubscribeResults creates a durable pull consumer on the RESULTS stream and
 // calls handler for each message. Runs until ctx is cancelled.
 func (c *Client) SubscribeResults(ctx context.Context, consumerName string, handler func(model.ResultMsg)) error {
-	cfg := jetstream.ConsumerConfig{Name: consumerName, AckPolicy: jetstream.AckExplicitPolicy}
-	return c.consume(ctx, StreamResults, cfg, func(msg jetstream.Msg) {
+	cfg := jetstream.ConsumerConfig{Name: consumerName, Durable: consumerName, AckPolicy: jetstream.AckExplicitPolicy}
+	return c.consume(ctx, StreamResults, cfg, nil, func(msg jetstream.Msg) {
 		var result model.ResultMsg
 		if err := json.Unmarshal(msg.Data(), &result); err != nil {
 			c.log.Error("unmarshal result", "err", err)
@@ -120,7 +121,9 @@ func (c *Client) SubscribeResults(ctx context.Context, consumerName string, hand
 // SubscribeJobs creates a durable pull consumer for a specific job subject.
 // consumerName should be unique per worker type (e.g. "dns-workers").
 func (c *Client) SubscribeJobs(ctx context.Context, subject, consumerName string, o JobOptions, handler func(model.JobMsg)) error {
-	return c.consume(ctx, StreamJobs, jobConsumerConfig(subject, consumerName, o), func(msg jetstream.Msg) {
+	// One job at a time: a buffered job could outlive AckWait and be
+	// redelivered to another worker while still queued here.
+	return c.consume(ctx, StreamJobs, jobConsumerConfig(subject, consumerName, o), []jetstream.PullConsumeOpt{jetstream.PullMaxMessages(1)}, func(msg jetstream.Msg) {
 		var job model.JobMsg
 		if err := json.Unmarshal(msg.Data(), &job); err != nil {
 			c.log.Error("unmarshal job", "err", err)
@@ -137,9 +140,9 @@ func (c *Client) SubscribeJobs(ctx context.Context, subject, consumerName string
 // without its store, it recreates both; otherwise the pull waits forever
 // and every scan needing this worker hangs. A setup failure on the first
 // attempt is returned.
-func (c *Client) consume(ctx context.Context, stream string, cfg jetstream.ConsumerConfig, cb jetstream.MessageHandler) error {
+func (c *Client) consume(ctx context.Context, stream string, cfg jetstream.ConsumerConfig, opts []jetstream.PullConsumeOpt, cb jetstream.MessageHandler) error {
 	for attempt := 0; ; attempt++ {
-		lost, err := c.consumeOnce(ctx, stream, cfg, cb)
+		lost, err := c.consumeOnce(ctx, stream, cfg, opts, cb)
 		switch {
 		case ctx.Err() != nil:
 			return nil
@@ -163,13 +166,24 @@ func (c *Client) consume(ctx context.Context, stream string, cfg jetstream.Consu
 
 // consumeOnce consumes until ctx ends (nil, nil) or the consumer is gone
 // from the server (lost, nil).
-func (c *Client) consumeOnce(ctx context.Context, stream string, cfg jetstream.ConsumerConfig, cb jetstream.MessageHandler) (lost, err error) {
+func (c *Client) consumeOnce(ctx context.Context, stream string, cfg jetstream.ConsumerConfig, opts []jetstream.PullConsumeOpt, cb jetstream.MessageHandler) (lost, err error) {
 	cons, err := c.js.CreateOrUpdateConsumer(ctx, stream, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create consumer %s on %s: %w", cfg.Name, stream, err)
 	}
+	// Updating an ephemeral consumer to durable keeps its 5 s inactivity
+	// threshold, so the server would still delete it; replace it instead.
+	if cons.CachedInfo().Config.InactiveThreshold > 0 {
+		c.log.Warn("replace ephemeral consumer", "stream", stream, "consumer", cfg.Name)
+		if err := c.js.DeleteConsumer(ctx, stream, cfg.Name); err != nil && !errors.Is(err, jetstream.ErrConsumerNotFound) {
+			return nil, fmt.Errorf("delete ephemeral consumer %s on %s: %w", cfg.Name, stream, err)
+		}
+		if cons, err = c.js.CreateOrUpdateConsumer(ctx, stream, cfg); err != nil {
+			return nil, fmt.Errorf("create consumer %s on %s: %w", cfg.Name, stream, err)
+		}
+	}
 	lostc := make(chan error, 1)
-	cc, err := cons.Consume(cb, jetstream.ConsumeErrHandler(func(_ jetstream.ConsumeContext, cerr error) {
+	opts = append(opts[:len(opts):len(opts)], jetstream.ConsumeErrHandler(func(_ jetstream.ConsumeContext, cerr error) {
 		_, infoErr := c.js.Consumer(ctx, stream, cfg.Name)
 		if errors.Is(infoErr, jetstream.ErrConsumerNotFound) || errors.Is(infoErr, jetstream.ErrStreamNotFound) {
 			select {
@@ -178,6 +192,7 @@ func (c *Client) consumeOnce(ctx context.Context, stream string, cfg jetstream.C
 			}
 		}
 	}))
+	cc, err := cons.Consume(cb, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("consume %s on %s: %w", cfg.Name, stream, err)
 	}
