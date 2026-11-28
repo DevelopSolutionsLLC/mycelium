@@ -54,9 +54,9 @@ func (w *dnsWorker) Process(ctx context.Context, job model.JobMsg) ([]model.Find
 				continue
 			}
 			mxNode := model.Node{
-				Label:    "Hostname",
-				Value:    host,
-				TenantID: job.TenantID,
+				Label:      "Hostname",
+				Value:      host,
+				TenantID:   job.TenantID,
 				Properties: map[string]any{"mx_preference": mx.Pref},
 			}
 			findings = append(findings, model.Finding{

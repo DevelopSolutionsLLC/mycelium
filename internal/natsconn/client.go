@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/DevelopSolutionsLLC/mycelium/internal/model"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/DevelopSolutionsLLC/mycelium/internal/model"
 )
 
 type Client struct {

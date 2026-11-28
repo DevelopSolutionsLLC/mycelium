@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/DevelopSolutionsLLC/mycelium/internal/graph"
 	"github.com/DevelopSolutionsLLC/mycelium/internal/model"
+	"github.com/google/uuid"
 )
 
 type tenantHandlers struct {
