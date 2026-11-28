@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
 	"github.com/DevelopSolutionsLLC/mycelium/internal/model"
+	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
 )
 
 func (c *Client) CreateTenant(ctx context.Context, t model.Tenant, keyHash string) error {

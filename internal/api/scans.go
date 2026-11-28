@@ -6,11 +6,11 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 	"github.com/DevelopSolutionsLLC/mycelium/internal/engine"
 	"github.com/DevelopSolutionsLLC/mycelium/internal/graph"
 	"github.com/DevelopSolutionsLLC/mycelium/internal/model"
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 )
 
 type scanHandlers struct {

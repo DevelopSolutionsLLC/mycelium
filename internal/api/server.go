@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/DevelopSolutionsLLC/mycelium/internal/engine"
+	"github.com/DevelopSolutionsLLC/mycelium/internal/graph"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
-	"github.com/DevelopSolutionsLLC/mycelium/internal/engine"
-	"github.com/DevelopSolutionsLLC/mycelium/internal/graph"
 )
 
 type Server struct {

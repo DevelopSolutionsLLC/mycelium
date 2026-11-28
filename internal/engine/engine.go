@@ -5,19 +5,34 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/DevelopSolutionsLLC/mycelium/internal/graph"
 	"github.com/DevelopSolutionsLLC/mycelium/internal/model"
 	"github.com/DevelopSolutionsLLC/mycelium/internal/natsconn"
+	"github.com/google/uuid"
 )
 
+// Graph is the part of the graph store the engine uses.
+type Graph interface {
+	MergeNode(ctx context.Context, n model.Node) error
+	MergeFindings(ctx context.Context, findings []model.Finding) error
+	IsNodeSeen(ctx context.Context, uid string) (bool, error)
+	IncrementNodeCount(ctx context.Context, scanID string, delta int) error
+}
+
+// Bus is the part of the message bus the engine uses.
+type Bus interface {
+	PublishJob(ctx context.Context, subject string, job model.JobMsg) error
+	SubscribeResults(ctx context.Context, consumerName string, handler func(model.ResultMsg)) error
+}
+
+// Engine merges worker results into the graph and dispatches follow-up jobs.
 type Engine struct {
-	graph *graph.Client
-	nats  *natsconn.Client
+	graph Graph
+	nats  Bus
 	log   *slog.Logger
 }
 
-func New(g *graph.Client, n *natsconn.Client, log *slog.Logger) *Engine {
+// New returns an Engine over the given graph store and bus.
+func New(g Graph, n Bus, log *slog.Logger) *Engine {
 	return &Engine{graph: g, nats: n, log: log}
 }
 
