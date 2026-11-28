@@ -12,14 +12,16 @@ import (
 )
 
 type fakeGraph struct {
-	mu     sync.Mutex
-	nodes  map[string]model.Node
-	edges  []model.Edge
-	counts map[string]int
+	mu       sync.Mutex
+	nodes    map[string]model.Node
+	edges    []model.Edge
+	counts   map[string]int
+	observed map[string]bool
+	maxNodes int // 0 = unlimited, as Tenant.max_nodes_per_scan
 }
 
 func newFakeGraph() *fakeGraph {
-	return &fakeGraph{nodes: map[string]model.Node{}, counts: map[string]int{}}
+	return &fakeGraph{nodes: map[string]model.Node{}, counts: map[string]int{}, observed: map[string]bool{}}
 }
 
 func (g *fakeGraph) MergeNode(_ context.Context, n model.Node) error {
@@ -41,18 +43,16 @@ func (g *fakeGraph) MergeFindings(ctx context.Context, fs []model.Finding) error
 	return nil
 }
 
-func (g *fakeGraph) IsNodeSeen(_ context.Context, uid string) (bool, error) {
+func (g *fakeGraph) ObserveNode(_ context.Context, scanID string, n model.Node) (bool, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	_, ok := g.nodes[uid]
-	return ok, nil
-}
-
-func (g *fakeGraph) IncrementNodeCount(_ context.Context, scanID string, d int) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.counts[scanID] += d
-	return nil
+	key := scanID + "|" + n.Label + "|" + n.UID()
+	if g.observed[key] || (g.maxNodes > 0 && g.counts[scanID] >= g.maxNodes) {
+		return false, nil
+	}
+	g.observed[key] = true
+	g.counts[scanID]++
+	return true, nil
 }
 
 type published struct {
@@ -109,14 +109,14 @@ func TestSeedStoresSeedBeforeDispatch(t *testing.T) {
 	}
 }
 
-func TestHandleResultDispatchesOnlyNewNodes(t *testing.T) {
+func TestHandleResultDispatchesNodesNewToTheScan(t *testing.T) {
 	e, g, b := newTestEngine()
 	ctx := context.Background()
 	seed := model.Node{Label: "Domain", Value: "example.com", TenantID: "t1"}
 	known := model.Node{Label: "IP", Value: "192.0.2.1", TenantID: "t1"}
 	fresh := model.Node{Label: "Hostname", Value: "ns1.example.com", TenantID: "t1"}
-	_ = g.MergeNode(ctx, seed)
-	_ = g.MergeNode(ctx, known)
+	_, _ = g.ObserveNode(ctx, "s1", seed)
+	_, _ = g.ObserveNode(ctx, "s1", known)
 
 	e.handleResult(ctx, model.ResultMsg{
 		ScanID: "s1", TenantID: "t1", Worker: "dns",
@@ -127,18 +127,49 @@ func TestHandleResultDispatchesOnlyNewNodes(t *testing.T) {
 	})
 
 	if got := b.subjectsFor("192.0.2.1"); len(got) != 0 {
-		t.Errorf("known node dispatched to %v", got)
+		t.Errorf("node already observed by the scan dispatched to %v", got)
 	}
-	if got := b.subjectsFor("ns1.example.com"); len(got) == 0 {
-		t.Error("new node not dispatched")
+	if got := b.subjectsFor("ns1.example.com"); len(got) != 1 {
+		t.Errorf("new node dispatched %d times, want once", len(got))
 	}
-	if g.counts["s1"] != 1 {
-		t.Errorf("node count = %d, want 1 (duplicate in one result counted once)", g.counts["s1"])
+	if g.counts["s1"] != 3 {
+		t.Errorf("node count = %d, want 3", g.counts["s1"])
 	}
 	for _, edge := range g.edges {
 		if edge.Properties["scan_id"] != "s1" || edge.Properties["via_worker"] != "dns" {
 			t.Errorf("edge %s lacks scan annotations: %v", edge.Type, edge.Properties)
 		}
+	}
+}
+
+func TestSecondScanDispatchesAgain(t *testing.T) {
+	e, g, b := newTestEngine()
+	for _, id := range []string{"s1", "s2"} {
+		e.Seed(context.Background(), model.Scan{ID: id, TenantID: "t1", Seed: "example.com", SeedType: "Domain"})
+	}
+	if got := b.subjectsFor("example.com"); len(got) != 2 {
+		t.Errorf("seed dispatched %d times across two scans, want 2", len(got))
+	}
+	if g.counts["s1"] != 1 || g.counts["s2"] != 1 {
+		t.Errorf("counts %v, want 1 each", g.counts)
+	}
+}
+
+func TestQuotaStopsDispatch(t *testing.T) {
+	e, g, b := newTestEngine()
+	g.maxNodes = 2
+	seed := model.Node{Label: "Domain", Value: "example.com", TenantID: "t1"}
+	e.Seed(context.Background(), model.Scan{ID: "s1", TenantID: "t1", Seed: seed.Value, SeedType: seed.Label})
+	var f model.Finding
+	for _, v := range []string{"192.0.2.1", "192.0.2.2", "192.0.2.3"} {
+		f.Nodes = append(f.Nodes, model.Node{Label: "Hostname", Value: v, TenantID: "t1"})
+	}
+	e.handleResult(context.Background(), model.ResultMsg{ScanID: "s1", Worker: "dns", Findings: []model.Finding{f}})
+	if g.counts["s1"] != 2 {
+		t.Errorf("node count = %d, want the quota 2", g.counts["s1"])
+	}
+	if got := len(b.subjectsFor("192.0.2.2")) + len(b.subjectsFor("192.0.2.3")); got != 0 {
+		t.Errorf("%d jobs dispatched past the quota", got)
 	}
 }
 

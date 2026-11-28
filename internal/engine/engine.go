@@ -14,8 +14,7 @@ import (
 type Graph interface {
 	MergeNode(ctx context.Context, n model.Node) error
 	MergeFindings(ctx context.Context, findings []model.Finding) error
-	IsNodeSeen(ctx context.Context, uid string) (bool, error)
-	IncrementNodeCount(ctx context.Context, scanID string, delta int) error
+	ObserveNode(ctx context.Context, scanID string, n model.Node) (bool, error)
 }
 
 // Bus is the part of the message bus the engine uses.
@@ -57,6 +56,10 @@ func (e *Engine) Seed(ctx context.Context, scan model.Scan) {
 		e.log.Error("merge seed node", "scan", scan.ID, "err", err)
 		return
 	}
+	if _, err := e.graph.ObserveNode(ctx, scan.ID, seedNode); err != nil {
+		e.log.Error("observe seed node", "scan", scan.ID, "err", err)
+		return
+	}
 	e.dispatchJobs(ctx, scan.ID, seedNode, true)
 }
 
@@ -78,40 +81,22 @@ func (e *Engine) handleResult(ctx context.Context, result model.ResultMsg) {
 		}
 	}
 
-	// Decide novelty before merging: afterwards every node reads as seen.
-	var fresh []model.Node
-	checked := map[string]bool{}
-	for _, f := range result.Findings {
-		for _, n := range f.Nodes {
-			uid := n.UID()
-			if checked[uid] {
-				continue
-			}
-			checked[uid] = true
-			seen, err := e.graph.IsNodeSeen(ctx, uid)
-			if err != nil {
-				e.log.Error("check node seen", "uid", uid, "err", err)
-				continue
-			}
-			if !seen {
-				fresh = append(fresh, n)
-			}
-		}
-	}
-
 	if err := e.graph.MergeFindings(ctx, result.Findings); err != nil {
 		e.log.Error("merge findings", "scan", result.ScanID, "err", err)
 		return
 	}
 
-	for _, n := range fresh {
-		e.dispatchJobs(ctx, result.ScanID, n, false)
-	}
-	newNodes := len(fresh)
-
-	if newNodes > 0 {
-		if err := e.graph.IncrementNodeCount(ctx, result.ScanID, newNodes); err != nil {
-			e.log.Error("increment node count", "scan", result.ScanID, "err", err)
+	// A node is dispatched once per scan, the first time the scan sees it.
+	for _, f := range result.Findings {
+		for _, n := range f.Nodes {
+			fresh, err := e.graph.ObserveNode(ctx, result.ScanID, n)
+			if err != nil {
+				e.log.Error("observe node", "scan", result.ScanID, "uid", n.UID(), "err", err)
+				continue
+			}
+			if fresh {
+				e.dispatchJobs(ctx, result.ScanID, n, false)
+			}
 		}
 	}
 }

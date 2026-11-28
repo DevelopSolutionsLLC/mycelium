@@ -113,24 +113,6 @@ func (c *Client) MergeEdge(ctx context.Context, e model.Edge) error {
 	return err
 }
 
-// IsNodeSeen returns true if a node with the given UID already exists.
-func (c *Client) IsNodeSeen(ctx context.Context, uid string) (bool, error) {
-	result, err := neo4j.ExecuteQuery(ctx, c.driver,
-		`MATCH (n {uid: $uid}) RETURN count(n) > 0 AS seen`,
-		map[string]any{"uid": uid},
-		neo4j.EagerResultTransformer,
-		neo4j.ExecuteQueryWithDatabase(c.database),
-	)
-	if err != nil {
-		return false, err
-	}
-	if len(result.Records) == 0 {
-		return false, nil
-	}
-	seen, _, _ := neo4j.GetRecordValue[bool](result.Records[0], "seen")
-	return seen, nil
-}
-
 // MergeFindings writes all nodes and edges from a batch of findings.
 func (c *Client) MergeFindings(ctx context.Context, findings []model.Finding) error {
 	for _, f := range findings {
