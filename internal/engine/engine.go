@@ -152,7 +152,9 @@ func (e *Engine) Seed(ctx context.Context, scan model.Scan) {
 // handleResult merges one job's result. The job is counted done last, so
 // the follow-up jobs it dispatches are counted before the scan can complete.
 func (e *Engine) handleResult(ctx context.Context, result model.ResultMsg) {
-	defer e.finish(ctx, result.ScanID, 1)
+	if !result.More {
+		defer e.finish(ctx, result.ScanID, 1)
+	}
 	if result.Error != "" {
 		e.log.Warn("worker error", "worker", result.Worker, "scan", result.ScanID, "err", result.Error)
 		return

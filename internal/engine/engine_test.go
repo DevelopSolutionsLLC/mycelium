@@ -314,3 +314,18 @@ func TestExternalWorkersOnlyWhenScanAllows(t *testing.T) {
 		}
 	}
 }
+
+func TestJobCompletesOnLastPartOnly(t *testing.T) {
+	e, g, _ := newTestEngine()
+	ctx := context.Background()
+	g.scans["s1"] = model.Scan{ID: "s1", TenantID: "t1", Seed: "192.0.2.1", SeedType: "IP"}
+	_ = g.AddJobs(ctx, "s1", 1)
+	e.handleResult(ctx, model.ResultMsg{ScanID: "s1", Worker: "w", Part: 0, More: true})
+	if g.finished["s1"] {
+		t.Fatal("completed on a part with More set")
+	}
+	e.handleResult(ctx, model.ResultMsg{ScanID: "s1", Worker: "w", Part: 1})
+	if !g.finished["s1"] {
+		t.Fatal("not completed on the last part")
+	}
+}

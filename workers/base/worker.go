@@ -2,6 +2,7 @@ package base
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"time"
 
@@ -47,19 +48,52 @@ func Run(ctx context.Context, natsURL string, w Worker, log *slog.Logger) error 
 	}
 	return client.SubscribeJobs(ctx, w.Subject(), consumerName, opts, func(job model.JobMsg) {
 		findings, err := w.Process(ctx, job)
-		result := model.ResultMsg{
-			JobID:    job.JobID,
-			ScanID:   job.ScanID,
-			TenantID: job.TenantID,
-			Worker:   w.Name(),
-			Findings: findings,
-		}
 		if err != nil {
-			result.Error = err.Error()
 			log.Warn("job failed", "worker", w.Name(), "node", job.Node.Value, "err", err)
 		}
-		if pubErr := client.PublishResult(ctx, result); pubErr != nil {
-			log.Error("publish result", "worker", w.Name(), "err", pubErr)
+		for _, r := range results(job, w.Name(), findings, err) {
+			if pubErr := client.PublishResult(ctx, r); pubErr != nil {
+				log.Error("publish result", "worker", w.Name(), "part", r.Part, "err", pubErr)
+				// Without a final result the scan waits for the idle watchdog.
+				r.Findings, r.More, r.Error = nil, false, "publish result: "+pubErr.Error()
+				if err := client.PublishResult(ctx, r); err != nil {
+					log.Error("publish error result", "worker", w.Name(), "err", err)
+				}
+				return
+			}
 		}
 	})
+}
+
+// MaxResultBytes bounds the findings JSON in one result, well under NATS's
+// default 1 MB message limit.
+const MaxResultBytes = 256 << 10
+
+// results splits a job's findings into parts of at most MaxResultBytes
+// (a single larger finding goes alone). There is always at least one part,
+// and the last carries the error, if any.
+func results(job model.JobMsg, worker string, findings []model.Finding, procErr error) []model.ResultMsg {
+	var parts [][]model.Finding
+	var cur []model.Finding
+	size := 0
+	for _, f := range findings {
+		b, _ := json.Marshal(f)
+		if len(cur) > 0 && size+len(b) > MaxResultBytes {
+			parts, cur, size = append(parts, cur), nil, 0
+		}
+		cur = append(cur, f)
+		size += len(b)
+	}
+	parts = append(parts, cur)
+	out := make([]model.ResultMsg, len(parts))
+	for i, p := range parts {
+		out[i] = model.ResultMsg{
+			JobID: job.JobID, ScanID: job.ScanID, TenantID: job.TenantID, Worker: worker,
+			Findings: p, Part: i, More: i < len(parts)-1,
+		}
+	}
+	if procErr != nil {
+		out[len(out)-1].Error = procErr.Error()
+	}
+	return out
 }
