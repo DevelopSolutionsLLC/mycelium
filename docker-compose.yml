@@ -4,7 +4,7 @@ services:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "8080:8080"
+      - "127.0.0.1:${MYCELIUM_API_PORT:-8080}:8080"
     environment:
       - NATS_URL=nats://nats:4222
     volumes:
@@ -20,14 +20,14 @@ services:
     image: nats:2-alpine
     command: ["-js"]
     ports:
-      - "4222:4222"
+      - "127.0.0.1:4222:4222"
     restart: unless-stopped
 
   neo4j:
     image: neo4j:5-community
     ports:
-      - "7474:7474"
-      - "7687:7687"
+      - "127.0.0.1:7474:7474"
+      - "127.0.0.1:7687:7687"
     environment:
       - NEO4J_AUTH=neo4j/${NEO4J_PASS:-changeme}
     volumes:

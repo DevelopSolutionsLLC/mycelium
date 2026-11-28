@@ -1,10 +1,12 @@
-# Binaries
-myco
-worker
+# Binaries (root-anchored: a bare `myco` also ignored cmd/myco/)
+/myco
+/worker
+/bin/
 *.exe
 
 # Config (may contain secrets)
 config.yaml
+.env
 
 # Node
 node_modules/
@@ -25,3 +27,5 @@ vendor/
 # OS
 .DS_Store
 *.out
+.tenant.json
+.scan_id

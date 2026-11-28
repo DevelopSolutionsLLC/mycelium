@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Deploys run only when started by hand: deployed workers can reach the
+  # home network, so a merge alone must not start them.
+  workflow_dispatch:
 
 jobs:
   test:
@@ -27,7 +30,7 @@ jobs:
   deploy:
     name: Deploy
     needs: test
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: self-hosted           # your Mac Mini picks this up
     steps:
       - uses: actions/checkout@v4
