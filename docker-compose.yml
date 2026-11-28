@@ -123,6 +123,28 @@ services:
           memory: "128m"
     restart: unless-stopped
 
+  worker-subfinder:
+    build:
+      context: .
+      dockerfile: workers/subfinder/Dockerfile
+    environment:
+      - NATS_URL=nats://nats:4222
+    depends_on:
+      - nats
+    read_only: true
+    # subfinder writes its config directory under HOME at start.
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: "1"
+          memory: "512m"
+    restart: unless-stopped
+
 volumes:
   neo4j_data:
   nats_data:
