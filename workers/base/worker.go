@@ -3,6 +3,7 @@ package base
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/DevelopSolutionsLLC/mycelium/internal/model"
 	"github.com/DevelopSolutionsLLC/mycelium/internal/natsconn"
@@ -16,6 +17,12 @@ type Worker interface {
 	Subject() string
 	// Process handles a single job and returns findings.
 	Process(ctx context.Context, job model.JobMsg) ([]model.Finding, error)
+}
+
+// AckWaiter is implemented by workers whose jobs can run longer than
+// natsconn.DefaultJobOptions allows before JetStream redelivers them.
+type AckWaiter interface {
+	AckWait() time.Duration
 }
 
 // Run connects to NATS, subscribes to the worker's subject, and calls Process
@@ -34,7 +41,11 @@ func Run(ctx context.Context, natsURL string, w Worker, log *slog.Logger) error 
 	consumerName := w.Name() + "-workers"
 	log.Info("worker ready", "name", w.Name(), "subject", w.Subject())
 
-	return client.SubscribeJobs(ctx, w.Subject(), consumerName, func(job model.JobMsg) {
+	opts := natsconn.DefaultJobOptions()
+	if aw, ok := w.(AckWaiter); ok {
+		opts.AckWait = aw.AckWait()
+	}
+	return client.SubscribeJobs(ctx, w.Subject(), consumerName, opts, func(job model.JobMsg) {
 		findings, err := w.Process(ctx, job)
 		result := model.ResultMsg{
 			JobID:    job.JobID,

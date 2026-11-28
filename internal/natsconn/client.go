@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/DevelopSolutionsLLC/mycelium/internal/model"
 	"github.com/nats-io/nats.go"
@@ -34,11 +35,45 @@ func (c *Client) Close() {
 	c.nc.Close()
 }
 
-// SetupStreams creates the JOBS and RESULTS streams if they don't exist.
+// StreamMaxAge bounds how long an unconsumed job or result is kept.
+const StreamMaxAge = 24 * time.Hour
+
+// JobOptions bounds how a worker's jobs are redelivered.
+type JobOptions struct {
+	// AckWait is how long a job may run before JetStream redelivers it.
+	AckWait time.Duration
+	// MaxDeliver caps deliveries of one job, the first included.
+	MaxDeliver int
+}
+
+// DefaultJobOptions suits jobs that finish well within a minute.
+func DefaultJobOptions() JobOptions {
+	return JobOptions{AckWait: time.Minute, MaxDeliver: 3}
+}
+
+func jobConsumerConfig(subject, name string, o JobOptions) jetstream.ConsumerConfig {
+	d := DefaultJobOptions()
+	if o.AckWait <= 0 {
+		o.AckWait = d.AckWait
+	}
+	if o.MaxDeliver <= 0 {
+		o.MaxDeliver = d.MaxDeliver
+	}
+	return jetstream.ConsumerConfig{
+		Name:          name,
+		FilterSubject: subject,
+		AckPolicy:     jetstream.AckExplicitPolicy,
+		AckWait:       o.AckWait,
+		MaxDeliver:    o.MaxDeliver,
+	}
+}
+
+// SetupStreams creates or updates the JOBS and RESULTS streams.
 func (c *Client) SetupStreams(ctx context.Context) error {
 	_, err := c.js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
 		Name:     StreamJobs,
 		Subjects: []string{"jobs.>"},
+		MaxAge:   StreamMaxAge,
 	})
 	if err != nil {
 		return fmt.Errorf("create jobs stream: %w", err)
@@ -46,6 +81,7 @@ func (c *Client) SetupStreams(ctx context.Context) error {
 	_, err = c.js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
 		Name:     StreamResults,
 		Subjects: []string{SubjectResults},
+		MaxAge:   StreamMaxAge,
 	})
 	if err != nil {
 		return fmt.Errorf("create results stream: %w", err)
@@ -59,7 +95,8 @@ func (c *Client) PublishJob(ctx context.Context, subject string, job model.JobMs
 	if err != nil {
 		return err
 	}
-	_, err = c.js.Publish(ctx, subject, data)
+	// The job ID lets JetStream drop a republished duplicate.
+	_, err = c.js.Publish(ctx, subject, data, jetstream.WithMsgID(job.JobID))
 	return err
 }
 
@@ -93,12 +130,8 @@ func (c *Client) SubscribeResults(ctx context.Context, consumerName string, hand
 
 // SubscribeJobs creates a durable pull consumer for a specific job subject.
 // consumerName should be unique per worker type (e.g. "dns-workers").
-func (c *Client) SubscribeJobs(ctx context.Context, subject, consumerName string, handler func(model.JobMsg)) error {
-	consumer, err := c.js.CreateOrUpdateConsumer(ctx, StreamJobs, jetstream.ConsumerConfig{
-		Name:          consumerName,
-		FilterSubject: subject,
-		AckPolicy:     jetstream.AckExplicitPolicy,
-	})
+func (c *Client) SubscribeJobs(ctx context.Context, subject, consumerName string, o JobOptions, handler func(model.JobMsg)) error {
+	consumer, err := c.js.CreateOrUpdateConsumer(ctx, StreamJobs, jobConsumerConfig(subject, consumerName, o))
 	if err != nil {
 		return fmt.Errorf("create job consumer %s: %w", consumerName, err)
 	}
@@ -126,6 +159,7 @@ func (c *Client) PublishResult(ctx context.Context, result model.ResultMsg) erro
 	if err != nil {
 		return err
 	}
-	_, err = c.js.Publish(ctx, SubjectResults, data)
+	// One result per job: a redelivered job's second answer is dropped.
+	_, err = c.js.Publish(ctx, SubjectResults, data, jetstream.WithMsgID("result:"+result.JobID))
 	return err
 }

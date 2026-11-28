@@ -15,10 +15,10 @@ const (
 	SubjectJobShodan    = "jobs.shodan"
 )
 
-// LabelSubjects maps a node label to the worker subjects that should process it.
+// LabelSubjects maps a node label to the worker subjects that process it.
+// A subject is listed only once its worker exists: a job with no consumer
+// stays queued, and a scan waiting on it never completes.
 var LabelSubjects = map[string][]string{
-	"Domain":   {SubjectJobDNS, SubjectJobSubfinder, SubjectJobCerts},
-	"Hostname": {SubjectJobDNS, SubjectJobHTTP},
-	"IP":       {SubjectJobHTTP, SubjectJobNmap, SubjectJobShodan},
-	"URL":      {SubjectJobHTTP},
+	"Domain":   {SubjectJobDNS},
+	"Hostname": {SubjectJobDNS},
 }
