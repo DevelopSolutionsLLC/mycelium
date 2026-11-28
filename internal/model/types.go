@@ -74,6 +74,10 @@ type ResultMsg struct {
 	Worker   string    `json:"worker"`
 	Findings []Finding `json:"findings"`
 	Error    string    `json:"error,omitempty"`
+	// A job's findings may span several results, numbered from 0 by Part;
+	// every part but the last sets More, and only the last completes the job.
+	Part int  `json:"part,omitempty"`
+	More bool `json:"more,omitempty"`
 }
 
 type Tenant struct {

@@ -52,6 +52,7 @@ build-local:
 	go build -o bin/worker-dns ./workers/dns
 	go build -o bin/worker-http ./workers/http
 	go build -o bin/worker-certs ./workers/certs
+	go build -o bin/worker-subfinder ./workers/subfinder
 
 # Run the API server locally (requires neo4j + nats running)
 run-local:

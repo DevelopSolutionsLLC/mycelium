@@ -196,7 +196,8 @@ func (c *Client) PublishResult(ctx context.Context, result model.ResultMsg) erro
 	if err != nil {
 		return err
 	}
-	// One result per job: a redelivered job's second answer is dropped.
-	_, err = c.js.Publish(ctx, SubjectResults, data, jetstream.WithMsgID("result:"+result.JobID))
+	// One result per job part: a redelivered job's second answer is dropped.
+	id := fmt.Sprintf("result:%s:%d", result.JobID, result.Part)
+	_, err = c.js.Publish(ctx, SubjectResults, data, jetstream.WithMsgID(id))
 	return err
 }
