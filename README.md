@@ -50,10 +50,17 @@ cd mycelium
 cp config.example.yaml config.yaml
 ```
 
-Edit `config.yaml` — set a strong `admin_key`, change the Neo4j password if needed.
+Edit `config.yaml`: set `admin_key` (`openssl rand -base64 32`) and a Neo4j password. Put the same password in `.env`, which Compose reads and git ignores:
 
 ```bash
-make up       # starts neo4j, nats, api, worker-dns
+printf 'NEO4J_PASS=%s\n' '<the neo4j password from config.yaml>' > .env
+chmod 600 .env
+```
+
+Set `MYCELIUM_API_PORT` in `.env` when port 8080 is taken. Compose refuses to start without `NEO4J_PASS`.
+
+```bash
+make up       # starts neo4j, nats, api, worker-dns, worker-http
 make logs     # tail all service logs
 ```
 

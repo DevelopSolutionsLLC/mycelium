@@ -53,9 +53,16 @@ jobs:
           EOF
 
       - name: Build images
+        env:
+          NEO4J_PASS: ${{ secrets.NEO4J_PASSWORD }}
         run: docker compose build
 
+      # Compose sets Neo4j's password from NEO4J_PASS; it must match the
+      # password written to config.yaml above.
       - name: Deploy
+        env:
+          NEO4J_PASS: ${{ secrets.NEO4J_PASSWORD }}
+          MYCELIUM_API_PORT: "8080"
         run: docker compose up -d --remove-orphans
 
       - name: Health check

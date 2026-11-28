@@ -3,6 +3,7 @@ package natsconn
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -103,14 +104,8 @@ func (c *Client) PublishJob(ctx context.Context, subject string, job model.JobMs
 // SubscribeResults creates a durable pull consumer on the RESULTS stream and
 // calls handler for each message. Runs until ctx is cancelled.
 func (c *Client) SubscribeResults(ctx context.Context, consumerName string, handler func(model.ResultMsg)) error {
-	consumer, err := c.js.CreateOrUpdateConsumer(ctx, StreamResults, jetstream.ConsumerConfig{
-		Name:      consumerName,
-		AckPolicy: jetstream.AckExplicitPolicy,
-	})
-	if err != nil {
-		return fmt.Errorf("create results consumer: %w", err)
-	}
-	cc, err := consumer.Consume(func(msg jetstream.Msg) {
+	cfg := jetstream.ConsumerConfig{Name: consumerName, AckPolicy: jetstream.AckExplicitPolicy}
+	return c.consume(ctx, StreamResults, cfg, func(msg jetstream.Msg) {
 		var result model.ResultMsg
 		if err := json.Unmarshal(msg.Data(), &result); err != nil {
 			c.log.Error("unmarshal result", "err", err)
@@ -120,22 +115,12 @@ func (c *Client) SubscribeResults(ctx context.Context, consumerName string, hand
 		handler(result)
 		msg.Ack()
 	})
-	if err != nil {
-		return fmt.Errorf("consume results: %w", err)
-	}
-	<-ctx.Done()
-	cc.Stop()
-	return nil
 }
 
 // SubscribeJobs creates a durable pull consumer for a specific job subject.
 // consumerName should be unique per worker type (e.g. "dns-workers").
 func (c *Client) SubscribeJobs(ctx context.Context, subject, consumerName string, o JobOptions, handler func(model.JobMsg)) error {
-	consumer, err := c.js.CreateOrUpdateConsumer(ctx, StreamJobs, jobConsumerConfig(subject, consumerName, o))
-	if err != nil {
-		return fmt.Errorf("create job consumer %s: %w", consumerName, err)
-	}
-	cc, err := consumer.Consume(func(msg jetstream.Msg) {
+	return c.consume(ctx, StreamJobs, jobConsumerConfig(subject, consumerName, o), func(msg jetstream.Msg) {
 		var job model.JobMsg
 		if err := json.Unmarshal(msg.Data(), &job); err != nil {
 			c.log.Error("unmarshal job", "err", err)
@@ -145,12 +130,64 @@ func (c *Client) SubscribeJobs(ctx context.Context, subject, consumerName string
 		handler(job)
 		msg.Ack()
 	})
-	if err != nil {
-		return fmt.Errorf("consume jobs: %w", err)
+}
+
+// consume runs cb for each message of a durable consumer until ctx ends.
+// When the server loses the consumer or its stream, as when NATS restarts
+// without its store, it recreates both; otherwise the pull waits forever
+// and every scan needing this worker hangs. A setup failure on the first
+// attempt is returned.
+func (c *Client) consume(ctx context.Context, stream string, cfg jetstream.ConsumerConfig, cb jetstream.MessageHandler) error {
+	for attempt := 0; ; attempt++ {
+		lost, err := c.consumeOnce(ctx, stream, cfg, cb)
+		switch {
+		case ctx.Err() != nil:
+			return nil
+		case err != nil && attempt == 0:
+			return err
+		case err != nil:
+			c.log.Error("recreate consumer", "stream", stream, "consumer", cfg.Name, "err", err)
+		default:
+			c.log.Warn("consumer lost", "stream", stream, "consumer", cfg.Name, "err", lost)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(2 * time.Second):
+		}
+		if err := c.SetupStreams(ctx); err != nil {
+			c.log.Error("set up streams", "err", err)
+		}
 	}
-	<-ctx.Done()
-	cc.Stop()
-	return nil
+}
+
+// consumeOnce consumes until ctx ends (nil, nil) or the consumer is gone
+// from the server (lost, nil).
+func (c *Client) consumeOnce(ctx context.Context, stream string, cfg jetstream.ConsumerConfig, cb jetstream.MessageHandler) (lost, err error) {
+	cons, err := c.js.CreateOrUpdateConsumer(ctx, stream, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("create consumer %s on %s: %w", cfg.Name, stream, err)
+	}
+	lostc := make(chan error, 1)
+	cc, err := cons.Consume(cb, jetstream.ConsumeErrHandler(func(_ jetstream.ConsumeContext, cerr error) {
+		_, infoErr := c.js.Consumer(ctx, stream, cfg.Name)
+		if errors.Is(infoErr, jetstream.ErrConsumerNotFound) || errors.Is(infoErr, jetstream.ErrStreamNotFound) {
+			select {
+			case lostc <- cerr:
+			default:
+			}
+		}
+	}))
+	if err != nil {
+		return nil, fmt.Errorf("consume %s on %s: %w", cfg.Name, stream, err)
+	}
+	defer cc.Stop()
+	select {
+	case <-ctx.Done():
+		return nil, nil
+	case l := <-lostc:
+		return l, nil
+	}
 }
 
 // PublishResult serializes and publishes a ResultMsg to the results subject.
