@@ -1,3 +1,8 @@
+// Embedded devices (HP printers) serve certificates with negative serials,
+// which Go 1.23+ refuses to parse.
+//
+//go:debug x509negativeserial=1
+
 // Command http probes in-scope hosts over HTTPS and HTTP on 443, 80, 8443
 // and 8080 and records the response and the TLS certificate.
 package main
