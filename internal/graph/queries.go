@@ -85,14 +85,39 @@ func (c *Client) UpdateScanStatus(ctx context.Context, scanID, status string) er
 	return err
 }
 
-func (c *Client) IncrementNodeCount(ctx context.Context, scanID string, delta int) error {
-	_, err := neo4j.ExecuteQuery(ctx, c.driver,
-		`MATCH (s:Scan {id: $id}) SET s.node_count = s.node_count + $delta`,
-		map[string]any{"id": scanID, "delta": delta},
+// ObserveNode records that scanID found n, which must already be merged.
+// It returns true only the first time this scan observes n and while the
+// tenant's max_nodes_per_scan (0 = unlimited) is not reached; each true
+// adds one to the scan's node_count.
+func (c *Client) ObserveNode(ctx context.Context, scanID string, n model.Node) (bool, error) {
+	if !model.ValidLabels[n.Label] {
+		return false, fmt.Errorf("invalid node label: %q", n.Label)
+	}
+	cypher := fmt.Sprintf(
+		`MATCH (t:Tenant)-[:OWNS]->(s:Scan {id: $scan})
+		 MATCH (n:%s {uid: $uid})
+		 OPTIONAL MATCH (s)-[seen:OBSERVED]->(n)
+		 WITH t, s, n, seen
+		 WHERE seen IS NULL
+		   AND (coalesce(t.max_nodes_per_scan, 0) = 0 OR s.node_count < t.max_nodes_per_scan)
+		 CREATE (s)-[:OBSERVED {at: $now}]->(n)
+		 SET s.node_count = s.node_count + 1
+		 RETURN count(*) AS created`,
+		n.Label,
+	)
+	result, err := neo4j.ExecuteQuery(ctx, c.driver, cypher,
+		map[string]any{"scan": scanID, "uid": n.UID(), "now": time.Now().Unix()},
 		neo4j.EagerResultTransformer,
 		neo4j.ExecuteQueryWithDatabase(c.database),
 	)
-	return err
+	if err != nil {
+		return false, err
+	}
+	if len(result.Records) == 0 {
+		return false, nil
+	}
+	created, _, _ := neo4j.GetRecordValue[int64](result.Records[0], "created")
+	return created > 0, nil
 }
 
 // GraphResult holds the raw node/edge data for the scan graph endpoint.
@@ -103,8 +128,10 @@ type GraphResult struct {
 
 func (c *Client) GetScanGraph(ctx context.Context, scanID, tenantID string) (*GraphResult, error) {
 	result, err := neo4j.ExecuteQuery(ctx, c.driver,
-		`MATCH (from)-[r]->(to)
-		 WHERE r.scan_id = $scanId AND from.tenant_id = $tid AND to.tenant_id = $tid
+		// Edges are shared facts whose scan_id names the last scan to see
+		// them, so a scan's graph is the edges between nodes it observed.
+		`MATCH (:Tenant {id: $tid})-[:OWNS]->(s:Scan {id: $scanId})
+		 MATCH (s)-[:OBSERVED]->(from)-[r]->(to)<-[:OBSERVED]-(s)
 		 RETURN from, r, to LIMIT 2000`,
 		map[string]any{"scanId": scanID, "tid": tenantID},
 		neo4j.EagerResultTransformer,
