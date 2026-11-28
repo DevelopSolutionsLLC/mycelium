@@ -172,7 +172,7 @@ launchctl load  ~/Library/LaunchAgents/com.github.actions.runner.plist    # star
   - Triggers on: `Domain`, `passive_external` scans only
   - Produces: `Hostname`
 - Engine support: per-scan novelty, scope, completion, bounded redelivery, multi-part results
-- Not done: PTR lookups for in-scope IPs (#13)
+- `workers/dns` also answers in-scope `IP` nodes with PTR lookups → `Hostname` RESOLVES_TO `IP`
 
 ### Phase 3 — Invasive tool workers + correlation engine
 - CIDR seeds (a `Network` label swept by nmap)

@@ -136,7 +136,7 @@ make scale svc=worker-nuclei n=2
 
 | Worker | Status | Triggers | Produces |
 |---|---|---|---|
-| `dns` | ✅ Built | Domain, Hostname | IP, Hostname (MX/NS) |
+| `dns` | ✅ Built | Domain, Hostname, IP (in scope) | IP, Hostname (MX/NS, PTR) |
 | `http` | ✅ | Domain, Hostname | URL, Certificate, Service, Hostname (SANs) |
 | `certs` | ✅ (`passive_external` scans) | Domain | Hostname, Certificate (crt.sh) |
 | `subfinder` | ✅ (`passive_external` scans) | Domain | Hostname (keyless sources; mount a provider config and set `SUBFINDER_PROVIDER_CONFIG` for keyed ones) |
