@@ -27,6 +27,62 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Format
+        run: |
+          unformatted=$(gofmt -l cmd internal workers)
+          if [ -n "$unformatted" ]; then echo "gofmt needed:"; echo "$unformatted"; exit 1; fi
+
+      - name: Unit tests
+        run: go test -race ./...
+
+  smoke:
+    name: Smoke
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+
+      # Throwaway credentials: this stack lives only for the job.
+      - name: Write config
+        run: |
+          pass=$(openssl rand -hex 16)
+          admin=$(openssl rand -hex 24)
+          echo "::add-mask::$pass"
+          echo "::add-mask::$admin"
+          printf 'NEO4J_PASS=%s\nMYCELIUM_API_PORT=8080\n' "$pass" > .env
+          cat > config.yaml <<EOF
+          neo4j:
+            uri: bolt://neo4j:7687
+            username: neo4j
+            password: "$pass"
+            database: neo4j
+          nats:
+            url: nats://nats:4222
+          api:
+            port: 8080
+            admin_key: "$admin"
+          EOF
+          echo "MYCELIUM_ADMIN_KEY=$admin" >> "$GITHUB_ENV"
+
+      # Every worker a default scan dispatches to; certs and subfinder run
+      # only for passive_external scans.
+      - name: Start stack
+        run: |
+          docker compose up -d --build api nats neo4j worker-dns worker-http
+          for i in $(seq 1 60); do
+            curl -sf http://127.0.0.1:8080/api/health >/dev/null && exit 0
+            sleep 3
+          done
+          docker compose logs --tail=50 api
+          exit 1
+
+      - name: Smoke test
+        run: bash scripts/smoke.sh example.com
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail=100
+
   deploy:
     name: Deploy
     needs: test
