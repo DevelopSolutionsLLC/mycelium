@@ -55,5 +55,24 @@ services:
           memory: "128m"
     restart: unless-stopped
 
+  worker-http:
+    build:
+      context: .
+      dockerfile: workers/http/Dockerfile
+    environment:
+      - NATS_URL=nats://nats:4222
+    depends_on:
+      - nats
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: "128m"
+    restart: unless-stopped
+
 volumes:
   neo4j_data:

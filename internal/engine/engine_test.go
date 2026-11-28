@@ -10,7 +10,11 @@ import (
 	"time"
 
 	"github.com/DevelopSolutionsLLC/mycelium/internal/model"
+	"github.com/DevelopSolutionsLLC/mycelium/internal/natsconn"
 )
+
+// routes is how many jobs one node of label dispatches.
+func routes(label string) int { return len(natsconn.LabelSubjects[label]) }
 
 type fakeGraph struct {
 	mu       sync.Mutex
@@ -171,8 +175,8 @@ func TestHandleResultDispatchesNodesNewToTheScan(t *testing.T) {
 	if got := b.subjectsFor("192.0.2.1"); len(got) != 0 {
 		t.Errorf("node already observed by the scan dispatched to %v", got)
 	}
-	if got := b.subjectsFor("ns1.example.com"); len(got) != 1 {
-		t.Errorf("new node dispatched %d times, want once", len(got))
+	if got := b.subjectsFor("ns1.example.com"); len(got) != routes("Hostname") {
+		t.Errorf("new node dispatched %d times, want once per route", len(got))
 	}
 	if g.counts["s1"] != 3 {
 		t.Errorf("node count = %d, want 3", g.counts["s1"])
@@ -189,8 +193,8 @@ func TestSecondScanDispatchesAgain(t *testing.T) {
 	for _, id := range []string{"s1", "s2"} {
 		seed(e, g, id, "Domain", "example.com")
 	}
-	if got := b.subjectsFor("example.com"); len(got) != 2 {
-		t.Errorf("seed dispatched %d times across two scans, want 2", len(got))
+	if got := b.subjectsFor("example.com"); len(got) != 2*routes("Domain") {
+		t.Errorf("seed dispatched %d times across two scans, want once per route per scan", len(got))
 	}
 	if g.counts["s1"] != 1 || g.counts["s2"] != 1 {
 		t.Errorf("counts %v, want 1 each", g.counts)
@@ -226,20 +230,23 @@ func TestHandleResultIgnoresWorkerError(t *testing.T) {
 }
 
 func TestScanCompletesWhenEveryJobReports(t *testing.T) {
-	e, g, b := newTestEngine()
+	e, g, _ := newTestEngine()
 	ctx := context.Background()
 	seed(e, g, "s1", "Domain", "example.com")
 	if g.finished["s1"] {
-		t.Fatal("completed with the seed job outstanding")
+		t.Fatal("completed with the seed jobs outstanding")
 	}
-	seedJob := b.jobs[0].job
 	host := model.Node{Label: "Hostname", Value: "www.example.com", TenantID: "t1"}
-	e.handleResult(ctx, model.ResultMsg{JobID: seedJob.JobID, ScanID: "s1", Worker: "dns",
+	// The first seed job finds a host; every other job reports nothing.
+	e.handleResult(ctx, model.ResultMsg{ScanID: "s1", Worker: "dns",
 		Findings: []model.Finding{{Nodes: []model.Node{host}}}})
-	if g.finished["s1"] {
-		t.Fatal("completed with the follow-up job outstanding")
+	outstanding := routes("Domain") - 1 + routes("Hostname")
+	for i := 0; i < outstanding; i++ {
+		if g.finished["s1"] {
+			t.Fatalf("completed with %d jobs outstanding", outstanding-i)
+		}
+		e.handleResult(ctx, model.ResultMsg{ScanID: "s1", Worker: "http", Error: "no response"})
 	}
-	e.handleResult(ctx, model.ResultMsg{ScanID: "s1", Worker: "dns", Error: "no such host"})
 	if !g.finished["s1"] {
 		t.Fatalf("not completed after all jobs reported (outstanding %d)", g.jobs["s1"])
 	}
@@ -268,8 +275,8 @@ func TestOutOfScopeNodesAreRecordedNotDispatched(t *testing.T) {
 	if g.inScope["s1|Hostname|"+mx.UID()] {
 		t.Error("third-party MX recorded in scope")
 	}
-	if got := b.subjectsFor(www.Value); len(got) != 1 {
-		t.Fatalf("in-scope host dispatched %d times, want once", len(got))
+	if got := b.subjectsFor(www.Value); len(got) != routes("Hostname") {
+		t.Fatalf("in-scope host dispatched %d times, want once per route", len(got))
 	}
 	for _, p := range b.jobs {
 		if got := p.job.Config[model.ConfigAllowCIDRs]; got != "192.168.101.0/24" {

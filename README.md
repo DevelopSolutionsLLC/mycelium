@@ -128,7 +128,7 @@ make scale svc=worker-nuclei n=2
 | Worker | Status | Triggers | Produces |
 |---|---|---|---|
 | `dns` | ✅ Built | Domain, Hostname | IP, Hostname (MX/NS) |
-| `http` | 🔜 Phase 2 | Hostname, IP | URL, Certificate, Service |
+| `http` | ✅ | Domain, Hostname | URL, Certificate, Service, Hostname (SANs) |
 | `certs` | 🔜 Phase 2 | Domain | Hostname, Certificate |
 | `subfinder` | 🔜 Phase 2 | Domain | Hostname |
 | `nmap` | 🔜 Phase 3 | IP | Port, Service |
