@@ -71,6 +71,43 @@ func (c *Client) AddAPIKey(ctx context.Context, tenantID, keyHash, label string)
 	return err
 }
 
+// SetTenantScope replaces a tenant's scope; the caller validates it.
+func (c *Client) SetTenantScope(ctx context.Context, tenantID string, sc model.TenantScope) error {
+	result, err := neo4j.ExecuteQuery(ctx, c.driver,
+		`MATCH (t:Tenant {id: $tid})
+		 SET t.scope_domains = $domains, t.scope_cidrs = $cidrs
+		 RETURN count(t) AS n`,
+		map[string]any{"tid": tenantID, "domains": nonNil(sc.Domains), "cidrs": nonNil(sc.CIDRs)},
+		neo4j.EagerResultTransformer,
+		neo4j.ExecuteQueryWithDatabase(c.database),
+	)
+	if err != nil {
+		return err
+	}
+	if n, _, _ := neo4j.GetRecordValue[int64](result.Records[0], "n"); n == 0 {
+		return fmt.Errorf("tenant %s not found", tenantID)
+	}
+	return nil
+}
+
+func nonNil(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
+}
+
+func stringList(v any) []string {
+	items, _ := v.([]any)
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		if s, ok := it.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func tenantFromNode(node neo4j.Node) *model.Tenant {
 	t := &model.Tenant{}
 	t.ID, _ = node.Props["id"].(string)
@@ -88,5 +125,7 @@ func tenantFromNode(node neo4j.Node) *model.Tenant {
 	if v, ok := node.Props["scan_concurrency"].(int64); ok {
 		t.Quotas.ScanConcurrency = int(v)
 	}
+	t.Scope.Domains = stringList(node.Props["scope_domains"])
+	t.Scope.CIDRs = stringList(node.Props["scope_cidrs"])
 	return t
 }

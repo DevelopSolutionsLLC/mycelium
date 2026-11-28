@@ -9,6 +9,7 @@ import (
 
 	"github.com/DevelopSolutionsLLC/mycelium/internal/graph"
 	"github.com/DevelopSolutionsLLC/mycelium/internal/model"
+	"github.com/DevelopSolutionsLLC/mycelium/internal/scope"
 	"github.com/google/uuid"
 )
 
@@ -69,6 +70,30 @@ func (h *tenantHandlers) createKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jsonOK(w, map[string]any{"api_key": plain, "label": req.Label}, http.StatusCreated)
+}
+
+// setScope replaces the domains and CIDRs a tenant's scans may probe. It
+// is an admin route: a tenant must not widen its own scope.
+func (h *tenantHandlers) setScope(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		TenantID string   `json:"tenant_id"`
+		Domains  []string `json:"domains"`
+		CIDRs    []string `json:"cidrs"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.TenantID == "" {
+		jsonError(w, "tenant_id is required", http.StatusBadRequest)
+		return
+	}
+	if _, err := scope.New(req.Domains, req.CIDRs); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	sc := model.TenantScope{Domains: req.Domains, CIDRs: req.CIDRs}
+	if err := h.graph.SetTenantScope(r.Context(), req.TenantID, sc); err != nil {
+		jsonError(w, "failed to set scope", http.StatusNotFound)
+		return
+	}
+	jsonOK(w, map[string]any{"tenant_id": req.TenantID, "scope": sc}, http.StatusOK)
 }
 
 func generateAPIKey() (plain, hashed string) {

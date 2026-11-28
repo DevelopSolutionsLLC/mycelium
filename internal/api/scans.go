@@ -9,6 +9,7 @@ import (
 	"github.com/DevelopSolutionsLLC/mycelium/internal/engine"
 	"github.com/DevelopSolutionsLLC/mycelium/internal/graph"
 	"github.com/DevelopSolutionsLLC/mycelium/internal/model"
+	"github.com/DevelopSolutionsLLC/mycelium/internal/scope"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
@@ -39,6 +40,17 @@ func (h *scanHandlers) create(w http.ResponseWriter, r *http.Request) {
 	}
 	if !model.ValidLabels[req.SeedType] {
 		jsonError(w, "invalid seed_type", http.StatusBadRequest)
+		return
+	}
+	// With a scope set, the seed must lie inside it; otherwise any tenant
+	// key could aim workers at any host.
+	ts, err := scope.New(tenant.Scope.Domains, tenant.Scope.CIDRs)
+	if err != nil {
+		jsonError(w, "tenant scope is invalid", http.StatusInternalServerError)
+		return
+	}
+	if !ts.Empty() && !ts.Contains(model.Node{Label: req.SeedType, Value: req.Seed}) {
+		jsonError(w, "seed is outside the tenant scope", http.StatusForbidden)
 		return
 	}
 

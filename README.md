@@ -109,12 +109,17 @@ make scale svc=worker-nuclei n=2
 | `GET` | `/api/health` | none | Health check |
 | `POST` | `/api/tenants` | admin key | Create tenant, returns API key |
 | `POST` | `/api/tenants/keys` | admin key | Add API key to existing tenant |
+| `POST` | `/api/tenants/scope` | admin key | Set the domains and CIDRs a tenant's scans may probe: `{tenant_id, domains, cidrs}` |
 | `POST` | `/api/scans` | tenant key | Start a scan |
 | `GET` | `/api/scans` | tenant key | List scans |
-| `GET` | `/api/scans/:id` | tenant key | Scan status + node count |
+| `GET` | `/api/scans/:id` | tenant key | Scan status, node count, jobs dispatched and done |
 | `GET` | `/api/scans/:id/graph` | tenant key | Full node/edge graph for the scan |
 
 **Seed types:** `Domain`, `Hostname`, `IP`, `URL`, `ASN`, `Email`
+
+**Scope:** a scan dispatches jobs only for hosts under its seed or the tenant's scope; other discovered hosts (a third-party MX, a cloud nameserver) are stored with `in_scope: false` on their `OBSERVED` edge and never probed. With a tenant scope set, a seed outside it is refused with 403.
+
+**Completion:** a scan is `completed` once every dispatched job has reported, and `error` after 15 minutes without job activity.
 
 ---
 
