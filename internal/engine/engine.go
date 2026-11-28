@@ -40,36 +40,44 @@ type Engine struct {
 	nats  Bus
 	log   *slog.Logger
 
-	mu     sync.Mutex
-	scopes map[string]scope.Scope // by scan ID, while the scan runs
+	mu    sync.Mutex
+	scans map[string]scanPolicy // by scan ID, while the scan runs
+}
+
+// scanPolicy is what a scan may dispatch: nodes inside its scope, and
+// external workers only when the scan allows them.
+type scanPolicy struct {
+	scope    scope.Scope
+	external bool
 }
 
 // New returns an Engine over the given graph store and bus.
 func New(g Graph, n Bus, log *slog.Logger) *Engine {
-	return &Engine{graph: g, nats: n, log: log, scopes: map[string]scope.Scope{}}
+	return &Engine{graph: g, nats: n, log: log, scans: map[string]scanPolicy{}}
 }
 
-// scopeFor returns a scan's scope: its tenant's scope plus its seed.
-func (e *Engine) scopeFor(ctx context.Context, scanID string) (scope.Scope, error) {
+// policyFor returns a scan's policy: its tenant's scope plus its seed, and
+// whether it may use external workers.
+func (e *Engine) policyFor(ctx context.Context, scanID string) (scanPolicy, error) {
 	e.mu.Lock()
-	sc, ok := e.scopes[scanID]
+	p, ok := e.scans[scanID]
 	e.mu.Unlock()
 	if ok {
-		return sc, nil
+		return p, nil
 	}
 	scan, ts, err := e.graph.ScanScope(ctx, scanID)
 	if err != nil {
-		return scope.Scope{}, err
+		return scanPolicy{}, err
 	}
-	sc, err = scope.New(ts.Domains, ts.CIDRs)
+	sc, err := scope.New(ts.Domains, ts.CIDRs)
 	if err != nil {
-		return scope.Scope{}, err
+		return scanPolicy{}, err
 	}
-	sc = sc.WithSeed(scan.SeedType, scan.Seed)
+	p = scanPolicy{scope: sc.WithSeed(scan.SeedType, scan.Seed), external: scan.PassiveExternal}
 	e.mu.Lock()
-	e.scopes[scanID] = sc
+	e.scans[scanID] = p
 	e.mu.Unlock()
-	return sc, nil
+	return p, nil
 }
 
 // watchIdle marks scans errored when their jobs stop reporting, as when a
@@ -99,7 +107,7 @@ func (e *Engine) finish(ctx context.Context, scanID string, n int) {
 		e.log.Error("finish jobs", "scan", scanID, "err", err)
 	} else if done {
 		e.mu.Lock()
-		delete(e.scopes, scanID)
+		delete(e.scans, scanID)
 		e.mu.Unlock()
 		e.log.Info("scan completed", "scan", scanID)
 	}
@@ -127,7 +135,7 @@ func (e *Engine) Seed(ctx context.Context, scan model.Scan) {
 		e.log.Error("merge seed node", "scan", scan.ID, "err", err)
 		return
 	}
-	sc, err := e.scopeFor(ctx, scan.ID)
+	p, err := e.policyFor(ctx, scan.ID)
 	if err != nil {
 		e.log.Error("load scan scope", "scan", scan.ID, "err", err)
 		return
@@ -136,7 +144,7 @@ func (e *Engine) Seed(ctx context.Context, scan model.Scan) {
 		e.log.Error("observe seed node", "scan", scan.ID, "err", err)
 		return
 	}
-	e.dispatchJobs(ctx, scan.ID, seedNode, sc, true)
+	e.dispatchJobs(ctx, scan.ID, seedNode, p, true)
 	// Completes a scan whose seed has no worker; otherwise a no-op.
 	e.finish(ctx, scan.ID, 0)
 }
@@ -151,7 +159,7 @@ func (e *Engine) handleResult(ctx context.Context, result model.ResultMsg) {
 	}
 
 	// Without a scope nothing may be dispatched, so nothing is merged.
-	sc, err := e.scopeFor(ctx, result.ScanID)
+	p, err := e.policyFor(ctx, result.ScanID)
 	if err != nil {
 		e.log.Error("load scan scope", "scan", result.ScanID, "err", err)
 		return
@@ -178,21 +186,27 @@ func (e *Engine) handleResult(ctx context.Context, result model.ResultMsg) {
 	// and only inside the scan's scope: a third-party MX is recorded only.
 	for _, f := range result.Findings {
 		for _, n := range f.Nodes {
-			in := sc.Contains(n)
+			in := p.scope.Contains(n)
 			fresh, err := e.graph.ObserveNode(ctx, result.ScanID, n, in)
 			if err != nil {
 				e.log.Error("observe node", "scan", result.ScanID, "uid", n.UID(), "err", err)
 				continue
 			}
 			if fresh && in {
-				e.dispatchJobs(ctx, result.ScanID, n, sc, false)
+				e.dispatchJobs(ctx, result.ScanID, n, p, false)
 			}
 		}
 	}
 }
 
-func (e *Engine) dispatchJobs(ctx context.Context, scanID string, n model.Node, sc scope.Scope, isSeed bool) {
-	subjects, ok := natsconn.LabelSubjects[n.Label]
+func (e *Engine) dispatchJobs(ctx context.Context, scanID string, n model.Node, p scanPolicy, isSeed bool) {
+	routed, ok := natsconn.LabelSubjects[n.Label]
+	var subjects []string
+	for _, s := range routed {
+		if p.external || !natsconn.ExternalSubjects[s] {
+			subjects = append(subjects, s)
+		}
+	}
 	if !ok {
 		if isSeed {
 			e.log.Warn("no workers registered for seed label", "label", n.Label)
@@ -210,7 +224,7 @@ func (e *Engine) dispatchJobs(ctx context.Context, scanID string, n model.Node, 
 			ScanID:   scanID,
 			TenantID: n.TenantID,
 			Node:     n,
-			Config:   map[string]string{model.ConfigAllowCIDRs: strings.Join(sc.CIDRs(), ",")},
+			Config:   map[string]string{model.ConfigAllowCIDRs: strings.Join(p.scope.CIDRs(), ",")},
 		}
 		if err := e.nats.PublishJob(ctx, subject, job); err != nil {
 			e.log.Error("publish job", "subject", subject, "err", err)

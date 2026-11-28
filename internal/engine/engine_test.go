@@ -13,8 +13,17 @@ import (
 	"github.com/DevelopSolutionsLLC/mycelium/internal/natsconn"
 )
 
-// routes is how many jobs one node of label dispatches.
-func routes(label string) int { return len(natsconn.LabelSubjects[label]) }
+// routes is how many jobs one node of label dispatches in a scan without
+// PassiveExternal.
+func routes(label string) int {
+	n := 0
+	for _, s := range natsconn.LabelSubjects[label] {
+		if !natsconn.ExternalSubjects[s] {
+			n++
+		}
+	}
+	return n
+}
 
 type fakeGraph struct {
 	mu       sync.Mutex
@@ -281,6 +290,27 @@ func TestOutOfScopeNodesAreRecordedNotDispatched(t *testing.T) {
 	for _, p := range b.jobs {
 		if got := p.job.Config[model.ConfigAllowCIDRs]; got != "192.168.101.0/24" {
 			t.Errorf("job for %s carries allow_cidrs %q", p.job.Node.Value, got)
+		}
+	}
+}
+
+func TestExternalWorkersOnlyWhenScanAllows(t *testing.T) {
+	for _, allow := range []bool{false, true} {
+		e, g, b := newTestEngine()
+		scan := model.Scan{ID: "s1", TenantID: "t1", Seed: "example.com", SeedType: "Domain", PassiveExternal: allow}
+		g.scans["s1"] = scan
+		e.Seed(context.Background(), scan)
+		got := false
+		for _, s := range b.subjectsFor("example.com") {
+			if natsconn.ExternalSubjects[s] {
+				got = true
+			}
+		}
+		if got != allow {
+			t.Errorf("passive_external=%v: external job dispatched=%v", allow, got)
+		}
+		if g.jobs["s1"] != len(b.jobs) {
+			t.Errorf("passive_external=%v: counted %d jobs, published %d", allow, g.jobs["s1"], len(b.jobs))
 		}
 	}
 }

@@ -19,6 +19,14 @@ const (
 // A subject is listed only once its worker exists: a job with no consumer
 // stays queued, and a scan waiting on it never completes.
 var LabelSubjects = map[string][]string{
-	"Domain":   {SubjectJobDNS, SubjectJobHTTP},
+	"Domain":   {SubjectJobDNS, SubjectJobHTTP, SubjectJobCerts},
 	"Hostname": {SubjectJobDNS, SubjectJobHTTP},
+}
+
+// ExternalSubjects are workers that send the node's name to a third party.
+// The engine dispatches them only for scans with PassiveExternal set, so an
+// internal zone is not disclosed by default.
+var ExternalSubjects = map[string]bool{
+	SubjectJobCerts:     true,
+	SubjectJobSubfinder: true,
 }

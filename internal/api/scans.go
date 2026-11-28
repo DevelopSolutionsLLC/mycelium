@@ -27,8 +27,9 @@ func (h *scanHandlers) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Seed     string `json:"seed"`
-		SeedType string `json:"seed_type"`
+		Seed            string `json:"seed"`
+		SeedType        string `json:"seed_type"`
+		PassiveExternal bool   `json:"passive_external"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonError(w, "invalid request body", http.StatusBadRequest)
@@ -55,12 +56,13 @@ func (h *scanHandlers) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	scan := model.Scan{
-		ID:        uuid.New().String(),
-		TenantID:  tenant.ID,
-		Seed:      req.Seed,
-		SeedType:  req.SeedType,
-		Status:    model.ScanStatusRunning,
-		StartedAt: time.Now(),
+		ID:              uuid.New().String(),
+		TenantID:        tenant.ID,
+		Seed:            req.Seed,
+		SeedType:        req.SeedType,
+		PassiveExternal: req.PassiveExternal,
+		Status:          model.ScanStatusRunning,
+		StartedAt:       time.Now(),
 	}
 	if err := h.graph.CreateScan(r.Context(), scan); err != nil {
 		jsonError(w, "failed to create scan", http.StatusInternalServerError)

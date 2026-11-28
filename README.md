@@ -60,7 +60,7 @@ chmod 600 .env
 Set `MYCELIUM_API_PORT` in `.env` when port 8080 is taken. Compose refuses to start without `NEO4J_PASS`.
 
 ```bash
-make up       # starts neo4j, nats, api, worker-dns, worker-http
+make up       # starts neo4j, nats, api and the workers
 make logs     # tail all service logs
 ```
 
@@ -126,6 +126,8 @@ make scale svc=worker-nuclei n=2
 
 **Scope:** a scan dispatches jobs only for hosts under its seed or the tenant's scope; other discovered hosts (a third-party MX, a cloud nameserver) are stored with `in_scope: false` on their `OBSERVED` edge and never probed. With a tenant scope set, a seed outside it is refused with 403.
 
+**External sources:** `certs` (crt.sh) and `subfinder` send the queried domain to third parties, so they run only for scans started with `"passive_external": true`. Leave it off for internal zones.
+
 **Completion:** a scan is `completed` once every dispatched job has reported, and `error` after 15 minutes without job activity.
 
 ---
@@ -136,7 +138,7 @@ make scale svc=worker-nuclei n=2
 |---|---|---|---|
 | `dns` | ✅ Built | Domain, Hostname | IP, Hostname (MX/NS) |
 | `http` | ✅ | Domain, Hostname | URL, Certificate, Service, Hostname (SANs) |
-| `certs` | 🔜 Phase 2 | Domain | Hostname, Certificate |
+| `certs` | ✅ (`passive_external` scans) | Domain | Hostname, Certificate (crt.sh) |
 | `subfinder` | 🔜 Phase 2 | Domain | Hostname |
 | `nmap` | 🔜 Phase 3 | IP | Port, Service |
 | `nuclei` | 🔜 Phase 3 | URL, Port | CVE |

@@ -103,6 +103,26 @@ services:
           memory: "128m"
     restart: unless-stopped
 
+  # One replica: crt.sh tolerates about 5 requests a minute per IP.
+  worker-certs:
+    build:
+      context: .
+      dockerfile: workers/certs/Dockerfile
+    environment:
+      - NATS_URL=nats://nats:4222
+    depends_on:
+      - nats
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: "128m"
+    restart: unless-stopped
+
 volumes:
   neo4j_data:
   nats_data:
