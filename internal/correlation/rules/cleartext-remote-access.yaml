@@ -1,0 +1,11 @@
+id: cleartext-remote-access
+severity: high
+title: Cleartext remote access open
+match: |
+  MATCH (s)-[:OBSERVED]->(i:IP)-[:RUNS_SERVICE]->(svc:Service)<-[:OBSERVED]-(s)
+  WHERE svc.port IN [21, 23, 512, 513, 514, 5900]
+     OR svc.nmap_name IN ['ftp', 'telnet', 'exec', 'login', 'shell', 'vnc']
+  RETURN DISTINCT i.value AS ip, svc.port AS port,
+         coalesce(svc.nmap_name, 'unknown') AS service
+  ORDER BY ip, port
+headline: "{{.service}} (port {{.port}}) is open on {{.ip}}"

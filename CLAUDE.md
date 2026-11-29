@@ -82,6 +82,7 @@ Workers only know about NATS.
 | `internal/engine` | Result consumer, per-scan novelty via ObserveNode, scope check, job counting and completion, downstream dispatch |
 | `internal/scope` | Domain-suffix and CIDR scope; decides which nodes a scan may dispatch |
 | `internal/api` | Chi router, API-key auth middleware, REST endpoints |
+| `internal/correlation` | Embedded YAML rules: read-only Cypher over one scan's graph, rendered as ranked headlines |
 | `internal/config` | YAML config loader |
 | `workers/base` | Worker interface + Run() harness all workers embed |
 | `workers/dns` | A/AAAA/MX/NS resolution worker (pure Go) |
@@ -117,6 +118,7 @@ POST /api/scans                    tenant key — {seed, seed_type, passive_exte
 GET  /api/scans                    tenant key — list scans
 GET  /api/scans/:id                tenant key — status, node count, jobs dispatched/done
 GET  /api/scans/:id/graph          tenant key — nodes + edges for this scan (for graph viz)
+GET  /api/scans/:id/correlations   tenant key — rule matches for this scan, most severe first
 ```
 
 ---
@@ -190,9 +192,10 @@ launchctl load  ~/Library/LaunchAgents/com.github.actions.runner.plist    # star
   - Produces: `Finding` (one per match, FOUND_IN the URL) and `CVE` (URL VULNERABLE_TO); extracted values are not stored
   - Nuclei opens a metrics listener on the container's localhost:9092; no flag disables it
 - `workers/shodan` — Shodan API client (requires `SHODAN_API_KEY` env var)
-- `internal/correlation` — YAML rule loader + Cypher execution
-  - Rules live in `correlations/*.yaml`, each has a Cypher query + headline template
-  - Add `GET /api/scans/:id/correlations` endpoint
+- `internal/correlation` — rules in `internal/correlation/rules/*.yaml`, embedded in the binary; the file name is the rule `id`
+  - Each rule has `severity` (critical, high, medium, low, info), `title`, `match` (Cypher after the anchor `MATCH (:Tenant {id: $tid})-[:OWNS]->(s:Scan {id: $scanId})`; scope nodes with `(s)-[:OBSERVED]->(n)`; no `LIMIT`, the evaluator appends `LIMIT 200`) and `headline` (a Go template over the row's columns)
+  - The loader refuses write and procedure clauses, a missing `RETURN`, unknown fields and duplicate IDs; rules run in Neo4j read transactions
+  - Served by `GET /api/scans/:id/correlations`
 
 ### Phase 4 — React UI + WebSocket + scheduling
 - Replace placeholder `ui/src/App.tsx` with real pages:

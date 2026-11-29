@@ -312,3 +312,29 @@ func nodeProps(n neo4j.Node) map[string]any {
 		"properties": n.Props,
 	}
 }
+
+// ReadRows runs cypher in a read transaction, so the server refuses any
+// write, and returns each record by column name.
+func (c *Client) ReadRows(ctx context.Context, cypher string, params map[string]any) ([]map[string]any, error) {
+	session := c.driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: c.database, AccessMode: neo4j.AccessModeRead})
+	defer session.Close(ctx)
+	rows, err := session.ExecuteRead(ctx, func(tx neo4j.ManagedTransaction) (any, error) {
+		res, err := tx.Run(ctx, cypher, params)
+		if err != nil {
+			return nil, err
+		}
+		recs, err := res.Collect(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]map[string]any, 0, len(recs))
+		for _, r := range recs {
+			out = append(out, r.AsMap())
+		}
+		return out, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rows.([]map[string]any), nil
+}

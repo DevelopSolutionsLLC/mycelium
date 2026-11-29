@@ -1,0 +1,9 @@
+id: panel-over-http
+severity: high
+title: Admin panel served without TLS
+match: |
+  MATCH (s)-[:OBSERVED]->(f:Finding)-[:FOUND_IN]->(u:URL)<-[:OBSERVED]-(s)
+  WHERE 'panel' IN coalesce(f.tags, []) AND u.value STARTS WITH 'http://'
+  RETURN DISTINCT u.value AS url, f.name AS panel
+  ORDER BY url, panel
+headline: "{{.panel}} is served over plain HTTP at {{.url}}"

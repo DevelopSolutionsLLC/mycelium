@@ -1,0 +1,10 @@
+id: exposed-datastore
+severity: high
+title: Datastore port open
+match: |
+  MATCH (s)-[:OBSERVED]->(i:IP)-[:RUNS_SERVICE]->(svc:Service)<-[:OBSERVED]-(s)
+  WHERE svc.port IN [1433, 3306, 5432, 5984, 6379, 9200, 11211, 27017]
+  RETURN DISTINCT i.value AS ip, svc.port AS port,
+         coalesce(svc.nmap_product, svc.nmap_name, 'unknown') AS service
+  ORDER BY ip, port
+headline: "{{.service}} (port {{.port}}) is reachable on {{.ip}}"

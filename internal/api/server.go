@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/DevelopSolutionsLLC/mycelium/internal/correlation"
 	"github.com/DevelopSolutionsLLC/mycelium/internal/engine"
 	"github.com/DevelopSolutionsLLC/mycelium/internal/graph"
 	"github.com/go-chi/chi/v5"
@@ -17,12 +18,18 @@ type Server struct {
 	graph    *graph.Client
 	engine   *engine.Engine
 	adminKey string
+	rules    []correlation.Rule
 }
 
-func NewServer(g *graph.Client, eng *engine.Engine, adminKey string) *Server {
-	s := &Server{graph: g, engine: eng, adminKey: adminKey}
+// NewServer fails only if the embedded correlation rules do not load.
+func NewServer(g *graph.Client, eng *engine.Engine, adminKey string) (*Server, error) {
+	rules, err := correlation.Default()
+	if err != nil {
+		return nil, fmt.Errorf("load correlation rules: %w", err)
+	}
+	s := &Server{graph: g, engine: eng, adminKey: adminKey, rules: rules}
 	s.router = s.buildRouter()
-	return s
+	return s, nil
 }
 
 func (s *Server) Handler() http.Handler {
@@ -56,11 +63,12 @@ func (s *Server) buildRouter() *chi.Mux {
 	// Tenant routes — protected by API key auth
 	r.Group(func(r chi.Router) {
 		r.Use(TenantAuth(s.graph))
-		sh := &scanHandlers{graph: s.graph, engine: s.engine}
+		sh := &scanHandlers{graph: s.graph, engine: s.engine, rules: s.rules}
 		r.Post("/api/scans", sh.create)
 		r.Get("/api/scans", sh.list)
 		r.Get("/api/scans/{id}", sh.get)
 		r.Get("/api/scans/{id}/graph", sh.getGraph)
+		r.Get("/api/scans/{id}/correlations", sh.getCorrelations)
 	})
 
 	// SPA fallback — serve index.html for all non-API routes

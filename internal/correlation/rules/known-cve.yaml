@@ -1,0 +1,8 @@
+id: known-cve
+severity: critical
+title: Known CVE matched
+match: |
+  MATCH (s)-[:OBSERVED]->(u:URL)-[:VULNERABLE_TO]->(c:CVE)<-[:OBSERVED]-(s)
+  RETURN DISTINCT c.value AS cve, u.value AS url
+  ORDER BY cve, url
+headline: "{{.cve}} matched at {{.url}}"

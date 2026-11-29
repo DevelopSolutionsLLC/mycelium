@@ -70,9 +70,13 @@ func run(cfgPath string, log *slog.Logger) error {
 	}
 
 	eng := engine.New(g, n, log)
+	apiSrv, err := api.NewServer(g, eng, cfg.API.AdminKey)
+	if err != nil {
+		return err
+	}
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.API.Port),
-		Handler:           api.NewServer(g, eng, cfg.API.AdminKey).Handler(),
+		Handler:           apiSrv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	errc := make(chan error, 2)
