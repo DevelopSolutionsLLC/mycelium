@@ -25,6 +25,9 @@ var LabelSubjects = map[string][]string{
 	// dispatches an IP only inside the scope, and workers dial private ones
 	// only in allow_cidrs.
 	"IP": {SubjectJobDNS, SubjectJobHTTP, SubjectJobNmap},
+	// The http worker probes only web Services nmap found off its default
+	// ports; any other Service job returns at once.
+	"Service": {SubjectJobHTTP},
 	// Vulnerability probes, only for vuln_scan scans (VulnScanSubjects).
 	// Finding and CVE have no route: a match never starts more probes.
 	"URL": {SubjectJobNuclei},
