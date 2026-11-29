@@ -5,43 +5,13 @@ import (
 	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"strconv"
 	"testing"
 
+	"github.com/DevelopSolutionsLLC/mycelium/internal/dialpolicy"
 	"github.com/DevelopSolutionsLLC/mycelium/internal/model"
 )
-
-func TestDialPolicy(t *testing.T) {
-	p := dialPolicy{deny: []netip.Prefix{netip.MustParsePrefix("172.27.0.0/16")}}
-	allow := []netip.Prefix{netip.MustParsePrefix("192.168.101.0/24")}
-	cases := []struct {
-		addr string
-		ok   bool
-	}{
-		{"192.168.101.10", true},
-		{"::ffff:192.168.101.10", true},
-		{"192.168.106.10", false}, // guest network, not allowed
-		{"10.0.0.1", false},
-		{"100.64.1.1", false},
-		{"172.27.0.5", false}, // the worker's own compose network
-		{"127.0.0.1", false},
-		{"169.254.169.254", false},
-		{"224.0.0.251", false},
-		{"0.0.0.0", false},
-		{"fe80::1", false},
-		{"fd00::1", false},
-		{"93.184.215.14", true},
-		{"2606:4700::1", true},
-	}
-	for _, c := range cases {
-		err := p.check(netip.MustParseAddr(c.addr), allow)
-		if (err == nil) != c.ok {
-			t.Errorf("check(%s) err=%v, want ok=%v", c.addr, err, c.ok)
-		}
-	}
-}
 
 func TestTargetURL(t *testing.T) {
 	cases := []struct {
@@ -86,7 +56,7 @@ func TestProcessRecordsResponseAndCertificate(t *testing.T) {
 	u, _ := url.Parse(srv.URL)
 	port, _ := strconv.Atoi(u.Port())
 
-	w := newWorker(dialPolicy{allowLoopback: true})
+	w := newWorker(dialpolicy.Policy{AllowLoopback: true})
 	w.targets = []target{{"https", port}, {"http", 1}} // nothing listens on port 1
 	host := model.Node{Label: "Hostname", Value: "127.0.0.1", TenantID: "t1"}
 	fs, err := w.Process(context.Background(), model.JobMsg{TenantID: "t1", Node: host})
@@ -140,7 +110,7 @@ func TestProcessNegotiatesRSAKeyExchange(t *testing.T) {
 	u, _ := url.Parse(srv.URL)
 	port, _ := strconv.Atoi(u.Port())
 
-	w := newWorker(dialPolicy{allowLoopback: true})
+	w := newWorker(dialpolicy.Policy{AllowLoopback: true})
 	w.targets = []target{{"https", port}}
 	host := model.Node{Label: "IP", Value: "127.0.0.1", TenantID: "t1"}
 	fs, _ := w.Process(context.Background(), model.JobMsg{TenantID: "t1", Node: host})
@@ -158,18 +128,10 @@ func TestProcessRefusesLoopbackByDefault(t *testing.T) {
 	defer srv.Close()
 	u, _ := url.Parse(srv.URL)
 	port, _ := strconv.Atoi(u.Port())
-	w := newWorker(dialPolicy{})
+	w := newWorker(dialpolicy.Policy{})
 	w.targets = []target{{"https", port}, {"http", port}}
 	fs, _ := w.Process(context.Background(), model.JobMsg{Node: model.Node{Label: "Hostname", Value: "localhost"}})
 	if len(fs) != 0 {
 		t.Errorf("probed loopback: %d findings", len(fs))
-	}
-}
-
-func TestWithAllowSkipsInvalidCIDRs(t *testing.T) {
-	ctx := withAllow(context.Background(), "192.168.101.0/24,bogus")
-	allow, _ := ctx.Value(allowKey{}).([]netip.Prefix)
-	if len(allow) != 1 || allow[0].String() != "192.168.101.0/24" {
-		t.Errorf("allow list %v", allow)
 	}
 }
