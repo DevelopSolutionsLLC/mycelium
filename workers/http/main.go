@@ -28,6 +28,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/DevelopSolutionsLLC/mycelium/internal/dialpolicy"
 	"github.com/DevelopSolutionsLLC/mycelium/internal/model"
 	"github.com/DevelopSolutionsLLC/mycelium/internal/natsconn"
 	"github.com/DevelopSolutionsLLC/mycelium/workers/base"
@@ -67,10 +68,10 @@ func probeTLS() *tls.Config {
 	}
 }
 
-func newWorker(p dialPolicy) *httpWorker {
+func newWorker(p dialpolicy.Policy) *httpWorker {
 	d := &net.Dialer{Timeout: 3 * time.Second}
 	tr := &http.Transport{
-		DialContext:           p.dialContext(d),
+		DialContext:           p.DialContext(d),
 		TLSHandshakeTimeout:   5 * time.Second,
 		TLSClientConfig:       probeTLS(),
 		ResponseHeaderTimeout: 5 * time.Second,
@@ -97,7 +98,7 @@ func (w *httpWorker) Subject() string { return natsconn.SubjectJobHTTP }
 // findings and no error: most hosts do not run a web server.
 func (w *httpWorker) Process(ctx context.Context, job model.JobMsg) ([]model.Finding, error) {
 	host := strings.TrimSuffix(strings.ToLower(job.Node.Value), ".")
-	ctx = withAllow(ctx, job.Config[model.ConfigAllowCIDRs])
+	ctx = dialpolicy.WithAllow(ctx, job.Config[model.ConfigAllowCIDRs])
 	var findings []model.Finding
 	for _, t := range w.targets {
 		if f, ok := w.probe(ctx, job, host, t.scheme, t.port); ok {
@@ -227,8 +228,8 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	p := localPolicy()
-	log.Info("dial policy", "deny", fmt.Sprint(p.deny))
+	p := dialpolicy.Local()
+	log.Info("dial policy", "deny", fmt.Sprint(p.Deny))
 	if err := base.Run(ctx, *natsURL, newWorker(p), log); err != nil && ctx.Err() == nil {
 		log.Error("worker error", "err", err)
 		os.Exit(1)
