@@ -38,7 +38,8 @@ func New(domains, cidrs []string) (Scope, error) {
 }
 
 // WithSeed returns s extended by a scan's seed: a Domain or Hostname seed
-// adds its name as a suffix, an IP seed adds that single address.
+// adds its name as a suffix, an IP seed that single address, a Network
+// seed its prefix.
 func (s Scope) WithSeed(label, value string) Scope {
 	out := Scope{
 		suffixes: append([]string(nil), s.suffixes...),
@@ -52,6 +53,10 @@ func (s Scope) WithSeed(label, value string) Scope {
 	case "IP":
 		if a, err := netip.ParseAddr(value); err == nil {
 			out.prefixes = append(out.prefixes, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+		}
+	case "Network":
+		if p, err := netip.ParsePrefix(value); err == nil {
+			out.prefixes = append(out.prefixes, p.Masked())
 		}
 	}
 	return out
@@ -69,6 +74,19 @@ func (s Scope) Contains(n model.Node) bool {
 		return s.containsHost(n.Value)
 	case "IP":
 		return s.containsHost(n.Value)
+	case "Network":
+		// Every address must be in scope: one scope prefix covers the whole.
+		p, err := netip.ParsePrefix(n.Value)
+		if err != nil {
+			return false
+		}
+		p = p.Masked()
+		for _, sp := range s.prefixes {
+			if sp.Bits() <= p.Bits() && sp.Contains(p.Addr()) {
+				return true
+			}
+		}
+		return false
 	case "URL":
 		u, err := url.Parse(n.Value)
 		if err != nil || u.Hostname() == "" {

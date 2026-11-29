@@ -114,7 +114,7 @@ POST /api/tenants                  admin key — creates tenant, returns plain A
 POST /api/tenants/keys             admin key — adds API key to existing tenant
 POST /api/tenants/scope            admin key — {tenant_id, domains, cidrs}; seed-only when empty
 
-POST /api/scans                    tenant key — {seed, seed_type, passive_external, vuln_scan, port_scan}; external workers (crt.sh, subfinder) only when passive_external; vuln-scan workers (nuclei) only when vuln_scan is detect or kev, port scanners (nmap) only when port_scan; both only for a tenant with a scope (403 otherwise)
+POST /api/scans                    tenant key — {seed, seed_type, passive_external, vuln_scan, port_scan}; external workers (crt.sh, subfinder) only when passive_external; vuln-scan workers (nuclei) only when vuln_scan is detect or kev, port scanners (nmap) only when port_scan; a Network seed requires port_scan; both only for a tenant with a scope (403 otherwise)
 GET  /api/scans                    tenant key — list scans
 GET  /api/scans/:id                tenant key — status, node count, jobs dispatched/done
 GET  /api/scans/:id/graph          tenant key — nodes + edges for this scan (for graph viz)
@@ -127,7 +127,7 @@ GET  /api/scans/:id/correlations   tenant key — rule matches for this scan, mo
 
 **Pipeline:** `.github/workflows/deploy.yml`
 - `test` job — runs on free GitHub ubuntu runners: `go build`, `go vet`, the gofmt check and `go test -race ./...`
-- `smoke` job — on the same runners: starts api, nats, neo4j and the dns, http, nuclei and nmap workers with throwaway credentials, then runs `scripts/smoke.sh example.com` (must produce no `Finding` and no nmap `Service`) and a `vuln_scan=detect`, `port_scan` scan of the runner's own IP against `scripts/smoke-fixture` on port 8080 (must produce `epson-wf-series` and an nmap `Service` on 8080)
+- `smoke` job — on the same runners: starts api, nats, neo4j and the dns, http, nuclei and nmap workers with throwaway credentials, then runs `scripts/smoke.sh example.com` (must produce no `Finding` and no nmap `Service`) and a `vuln_scan=detect`, `port_scan` scan of the `Network` seed `<runner IP>/32` against `scripts/smoke-fixture` on port 8080 (must produce `epson-wf-series` and an nmap `Service` on 8080)
 - `nuclei-image` job — builds the nuclei image and runs `-check` with no network
 - `deploy` job — runs on the self-hosted Mac Mini (`runs-on: self-hosted`), only when started by hand (`workflow_dispatch` on `main`): deployed workers can reach the home network
   - Writes `config.yaml` from GitHub Secrets (`NEO4J_PASSWORD`, `MYCELIUM_ADMIN_KEY`) and passes the same password to Compose as `NEO4J_PASS`
@@ -178,7 +178,10 @@ launchctl load  ~/Library/LaunchAgents/com.github.actions.runner.plist    # star
 - `workers/dns` also answers in-scope `IP` nodes with PTR lookups → `Hostname` RESOLVES_TO `IP`
 
 ### Phase 3 — Invasive tool workers + correlation engine
-- CIDR seeds (a `Network` label swept by nmap)
+- `Network` seeds: a canonical prefix of at most /22 (IPv4) or /118 (IPv6), only for `port_scan` scans; the prefix joins the scan scope
+  - nmap sweeps it with `-sn --unprivileged -PS<21 common ports> --max-rate 50`; a refused connection also marks a host up, so a host needs none of those ports open, but a host that drops every probe is missed
+  - Each up host becomes an `IP` (Network CONTAINS IP) and gets the dns, http and nmap jobs
+  - The worker refuses a prefix that overlaps its own networks or whose first or last address fails `dialpolicy` with `allow_cidrs`
 - `workers/nmap` — nmap 7.97 from Alpine 3.22 (pinned by base digest and package version), one replica
   - Runs only for `port_scan` scans, one in-scope `IP` literal per job; the address must pass `internal/dialpolicy` with `allow_cidrs`
   - `-sT -Pn -n --unprivileged --top-ports 1000 -sV --version-light --max-rate 50 --max-retries 1 --host-timeout 10m`: a connect scan, so the container keeps `cap_drop: [ALL]`; measured 2026-11-28: 34 s against the Asus router

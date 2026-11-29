@@ -5,6 +5,29 @@ import (
 	"testing"
 )
 
+func TestCheckNetworkSeed(t *testing.T) {
+	cases := []struct {
+		seedType, seed string
+		portScan       bool
+		want           int
+	}{
+		{"IP", "not-checked", false, 0},
+		{"Network", "192.168.101.0/24", true, 0},
+		{"Network", "192.168.100.0/22", true, 0},
+		{"Network", "fd00::/120", true, 0},
+		{"Network", "192.168.101.0/24", false, http.StatusBadRequest},
+		{"Network", "192.168.101.5/24", true, http.StatusBadRequest},
+		{"Network", "192.168.0.0/21", true, http.StatusBadRequest},
+		{"Network", "fd00::/64", true, http.StatusBadRequest},
+		{"Network", "192.168.101.0", true, http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		if got, _ := checkNetworkSeed(c.seedType, c.seed, c.portScan); got != c.want {
+			t.Errorf("checkNetworkSeed(%s %q, %v) = %d, want %d", c.seedType, c.seed, c.portScan, got, c.want)
+		}
+	}
+}
+
 func TestCheckPortScan(t *testing.T) {
 	cases := []struct {
 		portScan, scopeEmpty bool

@@ -122,7 +122,9 @@ make scale svc=worker-dns n=4
 | `GET` | `/api/scans/:id/graph` | tenant key | Full node/edge graph for the scan |
 | `GET` | `/api/scans/:id/correlations` | tenant key | Rule matches (known CVE, panel over HTTP, legacy TLS, cleartext remote access, …), most severe first |
 
-**Seed types:** `Domain`, `Hostname`, `IP`, `URL`, `ASN`, `Email`
+**Seed types:** `Domain`, `Hostname`, `IP`, `URL`, `ASN`, `Email`, `Network`
+
+**Network seeds:** a canonical CIDR prefix of at most 1024 addresses (`/22` for IPv4, `/118` for IPv6), only with `"port_scan": true`. nmap sweeps it for live hosts with TCP connect pings, and each host is then probed and port-scanned like an `IP` seed.
 
 **Scope:** a scan dispatches jobs only for hosts under its seed or the tenant's scope; other discovered hosts (a third-party MX, a cloud nameserver) are stored with `in_scope: false` on their `OBSERVED` edge and never probed. With a tenant scope set, a seed outside it is refused with 403.
 

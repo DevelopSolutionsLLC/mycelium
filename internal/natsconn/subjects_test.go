@@ -37,8 +37,8 @@ func TestVulnScanRouting(t *testing.T) {
 func TestPortScanRouting(t *testing.T) {
 	for label, subs := range LabelSubjects {
 		for _, s := range subs {
-			if s == SubjectJobNmap && label != "IP" {
-				t.Errorf("%s routes to nmap; only IP literals are port-scanned", label)
+			if s == SubjectJobNmap && label != "IP" && label != "Network" {
+				t.Errorf("%s routes to nmap; only IP literals and Networks are scanned", label)
 			}
 		}
 	}

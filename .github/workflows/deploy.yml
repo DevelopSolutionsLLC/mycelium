@@ -88,7 +88,7 @@ jobs:
           sleep 1
           SMOKE_SCOPE_CIDRS="$ip/32" SMOKE_VULN_SCAN=detect SMOKE_EXPECT_FINDING=epson-wf-series \
             SMOKE_PORT_SCAN=1 SMOKE_EXPECT_PORT=8080 \
-            SMOKE_TIMEOUT=300 bash scripts/smoke.sh "$ip" IP
+            SMOKE_TIMEOUT=300 bash scripts/smoke.sh "$ip/32" Network
           echo "fixture requests: $(grep -c '"GET' /tmp/fixture.log); non-GET: $(grep -cE '"(POST|PUT|DELETE|PATCH)' /tmp/fixture.log || true)"
 
       - name: Logs on failure

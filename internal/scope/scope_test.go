@@ -64,3 +64,27 @@ func TestNewRejectsInvalid(t *testing.T) {
 		}
 	}
 }
+
+func TestNetworkContainment(t *testing.T) {
+	s, err := New(nil, []string{"192.168.100.0/22"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]bool{
+		"192.168.101.0/24": true,
+		"192.168.100.0/22": true,
+		"192.168.96.0/20":  false, // larger than the scope prefix
+		"192.168.104.0/24": false,
+		"garbage":          false,
+	}
+	for v, want := range cases {
+		if got := s.Contains(model.Node{Label: "Network", Value: v}); got != want {
+			t.Errorf("Contains(Network %s) = %v, want %v", v, got, want)
+		}
+	}
+	seeded := Scope{}.WithSeed("Network", "192.168.104.0/24")
+	if !seeded.Contains(model.Node{Label: "IP", Value: "192.168.104.228"}) ||
+		seeded.Contains(model.Node{Label: "IP", Value: "192.168.105.1"}) {
+		t.Error("a Network seed must scope exactly its prefix")
+	}
+}

@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"github.com/DevelopSolutionsLLC/mycelium/internal/correlation"
@@ -46,6 +48,10 @@ func (h *scanHandlers) create(w http.ResponseWriter, r *http.Request) {
 	}
 	if !model.ValidLabels[req.SeedType] {
 		jsonError(w, "invalid seed_type", http.StatusBadRequest)
+		return
+	}
+	if code, msg := checkNetworkSeed(req.SeedType, req.Seed, req.PortScan); code != 0 {
+		jsonError(w, msg, code)
 		return
 	}
 	// With a scope set, the seed must lie inside it; otherwise any tenant
@@ -102,6 +108,35 @@ func checkVulnScan(profile string, scopeEmpty bool) (int, string) {
 		return http.StatusBadRequest, "vuln_scan must be detect or kev"
 	case scopeEmpty:
 		return http.StatusForbidden, "vuln_scan requires a tenant scope"
+	}
+	return 0, ""
+}
+
+// Smallest Network seed prefixes: 1024 addresses, the most one nmap sweep
+// covers inside its job timeout.
+const (
+	minNetworkBits4 = 22
+	minNetworkBits6 = 118
+)
+
+// checkNetworkSeed requires a Network seed to be a canonical prefix of at
+// most 1024 addresses, swept only by a port_scan scan.
+func checkNetworkSeed(seedType, seed string, portScan bool) (int, string) {
+	if seedType != "Network" {
+		return 0, ""
+	}
+	p, err := netip.ParsePrefix(seed)
+	if err != nil {
+		return http.StatusBadRequest, "Network seed must be a CIDR prefix"
+	}
+	if p != p.Masked() {
+		return http.StatusBadRequest, fmt.Sprintf("Network seed must be the network address: %s", p.Masked())
+	}
+	if (p.Addr().Is4() && p.Bits() < minNetworkBits4) || (p.Addr().Is6() && p.Bits() < minNetworkBits6) {
+		return http.StatusBadRequest, fmt.Sprintf("Network seed is larger than /%d (IPv4) or /%d (IPv6)", minNetworkBits4, minNetworkBits6)
+	}
+	if !portScan {
+		return http.StatusBadRequest, "Network seeds are swept by nmap and need port_scan"
 	}
 	return 0, ""
 }

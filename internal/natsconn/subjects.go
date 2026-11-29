@@ -28,6 +28,8 @@ var LabelSubjects = map[string][]string{
 	// The http worker probes only web Services nmap found off its default
 	// ports; any other Service job returns at once.
 	"Service": {SubjectJobHTTP},
+	// A sweep for live hosts; nmap runs only in port_scan scans.
+	"Network": {SubjectJobNmap},
 	// Vulnerability probes, only for vuln_scan scans (VulnScanSubjects).
 	// Finding and CVE have no route: a match never starts more probes.
 	"URL": {SubjectJobNuclei},

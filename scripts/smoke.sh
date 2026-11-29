@@ -11,7 +11,8 @@
 #   SMOKE_EXPECT_FINDING  template ID a Finding must carry, FOUND_IN a URL;
 #                      without SMOKE_VULN_SCAN the graph must hold no Finding
 #   SMOKE_PORT_SCAN    1 sets port_scan; needs a scope
-#   SMOKE_EXPECT_PORT  TCP port nmap must record on the seed; without
+#   SMOKE_EXPECT_PORT  TCP port nmap must record on the seed's address (a
+#                      Network seed's prefix is stripped); without
 #                      SMOKE_PORT_SCAN no Service may carry nmap_ properties
 set -euo pipefail
 
@@ -89,9 +90,10 @@ nmapped=$(jq '[.nodes[] | select(.label == "Service" and .properties.nmap_name !
 if [ "$port_scan" != 1 ]; then
   [ "$nmapped" -eq 0 ] || fail "scan without port_scan has $nmapped nmap Services"
 elif [ -n "$expect_port" ]; then
-  jq -e --arg v "$seed:$expect_port/tcp" '
+  host=${seed%/*}
+  jq -e --arg v "$host:$expect_port/tcp" '
     [.nodes[] | select(.label == "Service" and .properties.value == $v and .properties.nmap_name != null)]
-    | length == 1' <<<"$graph" >/dev/null || fail "nmap did not record $seed:$expect_port/tcp"
+    | length == 1' <<<"$graph" >/dev/null || fail "nmap did not record $host:$expect_port/tcp"
 fi
 
 corr=$(curl -sf -m 30 "$api/api/scans/$id/correlations" "${auth[@]}") || fail "read correlations"

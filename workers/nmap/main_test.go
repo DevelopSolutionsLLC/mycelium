@@ -123,3 +123,76 @@ func TestTimeoutsNest(t *testing.T) {
 		t.Errorf("host-timeout 10m < job %v < AckWait %v < 15m idle watchdog", jobTimeout, w.AckWait())
 	}
 }
+
+const sweepXML = `<?xml version="1.0"?>
+<nmaprun>
+<host><status state="up"/><address addr="192.168.101.1" addrtype="ipv4"/></host>
+<host><status state="down"/><address addr="192.168.101.2" addrtype="ipv4"/></host>
+<host><status state="up"/><address addr="192.168.101.10" addrtype="ipv4"/><address addr="AA:BB:CC:DD:EE:FF" addrtype="mac"/></host>
+<host><status state="up"/><address addr="10.9.9.9" addrtype="ipv4"/></host>
+<runstats><finished exit="success"/></runstats></nmaprun>
+`
+
+func networkJob(v string) model.JobMsg {
+	return model.JobMsg{TenantID: "t1", Node: model.Node{Label: "Network", Value: v, TenantID: "t1"},
+		Config: map[string]string{model.ConfigAllowCIDRs: "192.168.101.0/24"}}
+}
+
+func TestSweepRecordsUpHosts(t *testing.T) {
+	bin, argsFile := fakeBin(t, sweepXML, 0)
+	fs, err := newTestWorker(bin).Process(context.Background(), networkJob("192.168.101.0/24"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range fs {
+		if f.Nodes[0].Label != "IP" || f.Edges[0].Type != "CONTAINS" || f.Edges[0].From.Value != "192.168.101.0/24" {
+			t.Errorf("finding %+v", f)
+		}
+		got = append(got, f.Nodes[0].Value)
+	}
+	if strings.Join(got, " ") != "192.168.101.1 192.168.101.10" {
+		t.Errorf("up hosts %v; want only up hosts inside the prefix", got)
+	}
+	args, _ := os.ReadFile(argsFile)
+	want := strings.Join([]string{"-sn", "-n", "--unprivileged", "-PS" + pingPorts,
+		"--max-rate", "50", "--max-retries", "1", "--host-timeout", "2m", "-oX", "-", "192.168.101.0/24"}, "\n") + "\n"
+	if string(args) != want {
+		t.Errorf("args\n%s\nwant\n%s", args, want)
+	}
+}
+
+func TestSweepRefusesPrefixes(t *testing.T) {
+	bin, argsFile := fakeBin(t, sweepXML, 0)
+	w := newTestWorker(bin)
+	for _, v := range []string{
+		"192.168.101.5/24",     // not canonical
+		"192.168.100.0/22",     // part outside allow_cidrs
+		"192.168.106.0/24",     // private, outside allow_cidrs
+		"172.27.0.0/24",        // the worker's own network
+		"172.26.0.0/15",        // larger than /22
+		"127.0.0.0/24",         // loopback
+		"169.254.1.0/24",       // link-local
+		"::ffff:c0a8:6500/120", // IPv4-mapped
+	} {
+		if _, err := w.Process(context.Background(), networkJob(v)); err == nil {
+			t.Errorf("sweep of %s accepted", v)
+		}
+	}
+	if _, err := os.Stat(argsFile); err == nil {
+		t.Error("nmap ran for a refused prefix")
+	}
+}
+
+func TestLastAddr(t *testing.T) {
+	for in, want := range map[string]string{
+		"192.168.101.0/24": "192.168.101.255",
+		"192.168.100.0/22": "192.168.103.255",
+		"10.0.0.7/32":      "10.0.0.7",
+		"fd00::/120":       "fd00::ff",
+	} {
+		if got := lastAddr(netip.MustParsePrefix(in)).String(); got != want {
+			t.Errorf("lastAddr(%s) = %s, want %s", in, got, want)
+		}
+	}
+}
