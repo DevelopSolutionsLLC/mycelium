@@ -15,7 +15,7 @@ func (c *Client) CreateScan(ctx context.Context, s model.Scan) error {
 		 CREATE (s:Scan {
 		   id: $id, seed: $seed, seed_type: $seedType,
 		   status: $status, node_count: 0, passive_external: $passiveExternal,
-		   vuln_scan: $vulnScan,
+		   vuln_scan: $vulnScan, port_scan: $portScan,
 		   jobs_dispatched: 0, jobs_done: 0,
 		   started_at: $startedAt, updated_at: $startedAt, tenant_id: $tid
 		 })
@@ -26,6 +26,7 @@ func (c *Client) CreateScan(ctx context.Context, s model.Scan) error {
 			"seedType":        s.SeedType,
 			"passiveExternal": s.PassiveExternal,
 			"vulnScan":        s.VulnScan,
+			"portScan":        s.PortScan,
 			"status":          s.Status,
 			"startedAt":       s.StartedAt.Unix(),
 			"tid":             s.TenantID,
@@ -279,6 +280,7 @@ func recordToScan(rec *neo4j.Record, tenantID string) (*model.Scan, error) {
 	s.Status, _ = node.Props["status"].(string)
 	s.PassiveExternal, _ = node.Props["passive_external"].(bool)
 	s.VulnScan, _ = node.Props["vuln_scan"].(string)
+	s.PortScan, _ = node.Props["port_scan"].(bool)
 	if nc, ok := node.Props["node_count"].(int64); ok {
 		s.NodeCount = int(nc)
 	}

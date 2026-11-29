@@ -42,3 +42,9 @@ var ExternalSubjects = map[string]bool{
 var VulnScanSubjects = map[string]bool{
 	SubjectJobNuclei: true,
 }
+
+// PortScanSubjects are port scanners. The engine dispatches them only for
+// scans with PortScan set.
+var PortScanSubjects = map[string]bool{
+	SubjectJobNmap: true,
+}

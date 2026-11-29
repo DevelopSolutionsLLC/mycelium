@@ -121,7 +121,9 @@ type Scan struct {
 	PassiveExternal bool `json:"passive_external"`
 	// VulnScan names the vulnerability-scan profile (VulnProfiles); empty
 	// means no active vulnerability probes.
-	VulnScan  string `json:"vuln_scan,omitempty"`
+	VulnScan string `json:"vuln_scan,omitempty"`
+	// PortScan lets the scan run port scanners (nmap) against in-scope IPs.
+	PortScan  bool   `json:"port_scan,omitempty"`
 	Status    string `json:"status"`
 	NodeCount int    `json:"node_count"`
 	// JobsDispatched and JobsDone drive completion: a running scan whose

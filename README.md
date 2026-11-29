@@ -129,6 +129,8 @@ make scale svc=worker-dns n=4
 
 **Vulnerability scans:** active vulnerability probes run only for scans started with `"vuln_scan": "detect"` (GET-only device and technology detection) or `"vuln_scan": "kev"` (CISA known-exploited checks, some of which send POST, PUT, DELETE or PATCH). A tenant without a scope gets 403.
 
+**Port scans:** port scanners (nmap) run only for scans started with `"port_scan": true`, again only for a tenant with a scope.
+
 **Completion:** a scan is `completed` once every dispatched job has reported, and `error` after 15 minutes without job activity.
 
 ---

@@ -51,6 +51,7 @@ type scanPolicy struct {
 	scope    scope.Scope
 	external bool
 	vuln     string // the scan's VulnScan profile; empty disables vuln-scan workers
+	portScan bool
 }
 
 // New returns an Engine over the given graph store and bus.
@@ -78,7 +79,7 @@ func (e *Engine) policyFor(ctx context.Context, scanID string) (scanPolicy, erro
 	if err != nil {
 		return scanPolicy{}, err
 	}
-	p = scanPolicy{scope: sc.WithSeed(scan.SeedType, scan.Seed), external: scan.PassiveExternal, vuln: scan.VulnScan}
+	p = scanPolicy{scope: sc.WithSeed(scan.SeedType, scan.Seed), external: scan.PassiveExternal, vuln: scan.VulnScan, portScan: scan.PortScan}
 	e.mu.Lock()
 	e.scans[scanID] = p
 	e.mu.Unlock()
@@ -234,6 +235,9 @@ func (e *Engine) dispatchJobs(ctx context.Context, scanID string, n model.Node, 
 			continue
 		}
 		if natsconn.VulnScanSubjects[s] && p.vuln == "" {
+			continue
+		}
+		if natsconn.PortScanSubjects[s] && !p.portScan {
 			continue
 		}
 		subjects = append(subjects, s)
