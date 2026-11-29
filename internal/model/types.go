@@ -59,6 +59,14 @@ type Finding struct {
 // private prefixes a worker may connect to for this job.
 const ConfigAllowCIDRs = "allow_cidrs"
 
+// ConfigVulnProfile is the JobMsg.Config key carrying the scan's VulnScan
+// profile to vuln-scan workers.
+const ConfigVulnProfile = "vuln_profile"
+
+// VulnProfiles are the accepted Scan.VulnScan values: detect sends only
+// GET requests; kev runs CISA known-exploited checks, some of which POST.
+var VulnProfiles = map[string]bool{"detect": true, "kev": true}
+
 type JobMsg struct {
 	JobID    string            `json:"job_id"`
 	ScanID   string            `json:"scan_id"`
@@ -109,9 +117,12 @@ type Scan struct {
 	SeedType string `json:"seed_type"`
 	// PassiveExternal lets the scan query third-party sources (crt.sh,
 	// subfinder's providers), which learn every name the scan asks about.
-	PassiveExternal bool   `json:"passive_external"`
-	Status          string `json:"status"`
-	NodeCount       int    `json:"node_count"`
+	PassiveExternal bool `json:"passive_external"`
+	// VulnScan names the vulnerability-scan profile (VulnProfiles); empty
+	// means no active vulnerability probes.
+	VulnScan  string `json:"vuln_scan,omitempty"`
+	Status    string `json:"status"`
+	NodeCount int    `json:"node_count"`
 	// JobsDispatched and JobsDone drive completion: a running scan whose
 	// done count reaches its dispatched count is completed.
 	JobsDispatched int        `json:"jobs_dispatched"`

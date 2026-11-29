@@ -30,6 +30,7 @@ func (h *scanHandlers) create(w http.ResponseWriter, r *http.Request) {
 		Seed            string `json:"seed"`
 		SeedType        string `json:"seed_type"`
 		PassiveExternal bool   `json:"passive_external"`
+		VulnScan        string `json:"vuln_scan"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonError(w, "invalid request body", http.StatusBadRequest)
@@ -54,6 +55,10 @@ func (h *scanHandlers) create(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "seed is outside the tenant scope", http.StatusForbidden)
 		return
 	}
+	if code, msg := checkVulnScan(req.VulnScan, ts.Empty()); code != 0 {
+		jsonError(w, msg, code)
+		return
+	}
 
 	scan := model.Scan{
 		ID:              uuid.New().String(),
@@ -61,6 +66,7 @@ func (h *scanHandlers) create(w http.ResponseWriter, r *http.Request) {
 		Seed:            req.Seed,
 		SeedType:        req.SeedType,
 		PassiveExternal: req.PassiveExternal,
+		VulnScan:        req.VulnScan,
 		Status:          model.ScanStatusRunning,
 		StartedAt:       time.Now(),
 	}
@@ -74,6 +80,21 @@ func (h *scanHandlers) create(w http.ResponseWriter, r *http.Request) {
 	go h.engine.Seed(context.WithoutCancel(r.Context()), scan)
 
 	jsonOK(w, scan, http.StatusCreated)
+}
+
+// checkVulnScan returns a non-zero status for an unknown profile, or for
+// any profile when the tenant has no scope: a seed-only scope would let a
+// tenant key aim active probes at any host.
+func checkVulnScan(profile string, scopeEmpty bool) (int, string) {
+	switch {
+	case profile == "":
+		return 0, ""
+	case !model.VulnProfiles[profile]:
+		return http.StatusBadRequest, "vuln_scan must be detect or kev"
+	case scopeEmpty:
+		return http.StatusForbidden, "vuln_scan requires a tenant scope"
+	}
+	return 0, ""
 }
 
 func (h *scanHandlers) list(w http.ResponseWriter, r *http.Request) {
