@@ -62,8 +62,9 @@ func (w *nmapWorker) args(ip netip.Addr) []string {
 }
 
 // pingPorts are the TCP connect-ping ports of a sweep. A refused connection
-// also marks a host up, so a host needs none of them open.
-const pingPorts = "21,22,23,53,80,135,139,443,445,554,631,1883,3389,5000,7000,8008,8080,8443,9100,49152,62078"
+// also marks a host up, so a host needs none of them open. No 53: firewalls
+// that intercept DNS answer it for every address (#49).
+const pingPorts = "21,22,23,80,135,139,443,445,554,631,1883,3389,5000,7000,8008,8080,8443,9100,49152,62078"
 
 // Largest sweep: 1024 addresses, as the API allows.
 const (

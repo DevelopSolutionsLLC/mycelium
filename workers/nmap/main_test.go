@@ -160,6 +160,9 @@ func TestSweepRecordsUpHosts(t *testing.T) {
 	if string(args) != want {
 		t.Errorf("args\n%s\nwant\n%s", args, want)
 	}
+	if strings.Contains(","+pingPorts+",", ",53,") {
+		t.Error("ping ports include 53, which DNS interception answers for every address")
+	}
 }
 
 func TestSweepRefusesPrefixes(t *testing.T) {
