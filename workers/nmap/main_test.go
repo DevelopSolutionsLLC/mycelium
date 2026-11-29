@@ -126,10 +126,10 @@ func TestTimeoutsNest(t *testing.T) {
 
 const sweepXML = `<?xml version="1.0"?>
 <nmaprun>
-<host><status state="up"/><address addr="192.168.101.1" addrtype="ipv4"/></host>
-<host><status state="down"/><address addr="192.168.101.2" addrtype="ipv4"/></host>
-<host><status state="up"/><address addr="192.168.101.10" addrtype="ipv4"/><address addr="AA:BB:CC:DD:EE:FF" addrtype="mac"/></host>
-<host><status state="up"/><address addr="10.9.9.9" addrtype="ipv4"/></host>
+<host><status state="up" reason="syn-ack"/><address addr="192.168.101.1" addrtype="ipv4"/></host>
+<host><status state="down" reason="no-response"/><address addr="192.168.101.2" addrtype="ipv4"/></host>
+<host><status state="up" reason="conn-refused"/><address addr="192.168.101.10" addrtype="ipv4"/><address addr="AA:BB:CC:DD:EE:FF" addrtype="mac"/></host>
+<host><status state="up" reason="syn-ack"/><address addr="10.9.9.9" addrtype="ipv4"/></host>
 <runstats><finished exit="success"/></runstats></nmaprun>
 `
 
@@ -162,6 +162,30 @@ func TestSweepRecordsUpHosts(t *testing.T) {
 	}
 	if strings.Contains(","+pingPorts+",", ",53,") {
 		t.Error("ping ports include 53, which DNS interception answers for every address")
+	}
+}
+
+func TestSweepOpenProof(t *testing.T) {
+	bin, _ := fakeBin(t, sweepXML, 0)
+	w := newTestWorker(bin)
+	w.openOnly = []netip.Prefix{netip.MustParsePrefix("192.168.101.0/24")}
+	fs, err := w.Process(context.Background(), networkJob("192.168.101.0/24"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fs) != 1 || fs[0].Nodes[0].Value != "192.168.101.1" {
+		t.Errorf("findings %+v; want only the syn-ack host", fs)
+	}
+}
+
+func TestParseCIDRs(t *testing.T) {
+	if ps, err := parseCIDRs(" 192.168.101.0/24, fd00::/64 ,"); err != nil || len(ps) != 2 {
+		t.Errorf("parseCIDRs = %v, %v", ps, err)
+	}
+	for _, bad := range []string{"192.168.101.5/24", "192.168.101.0", "nope"} {
+		if _, err := parseCIDRs(bad); err == nil {
+			t.Errorf("parseCIDRs(%q) accepted", bad)
+		}
 	}
 }
 
