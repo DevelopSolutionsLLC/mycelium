@@ -64,11 +64,11 @@ jobs:
           EOF
           echo "MYCELIUM_ADMIN_KEY=$admin" >> "$GITHUB_ENV"
 
-      # Every worker a default scan dispatches to, plus nuclei for the
-      # vuln_scan run; certs and subfinder run only for passive_external.
+      # Every worker a default scan dispatches to, plus nuclei and nmap for
+      # the vuln_scan run; certs and subfinder run only for passive_external.
       - name: Start stack
         run: |
-          docker compose up -d --build api nats neo4j worker-dns worker-http worker-nuclei
+          docker compose up -d --build api nats neo4j worker-dns worker-http worker-nuclei worker-nmap
           for i in $(seq 1 60); do
             curl -sf http://127.0.0.1:8080/api/health >/dev/null && exit 0
             sleep 3
@@ -79,14 +79,15 @@ jobs:
       - name: Smoke test
         run: bash scripts/smoke.sh example.com
 
-      # Nuclei only ever targets the runner itself: a fixture page on its own
+      # Nuclei and nmap only ever target the runner itself: a fixture page on its own
       # address, port 8080 (the API is published on 127.0.0.1 only).
-      - name: Smoke test (vuln_scan)
+      - name: Smoke test (vuln_scan, port_scan)
         run: |
           ip=$(hostname -I | awk '{print $1}')
           (cd scripts/smoke-fixture && python3 -m http.server 8080 --bind "$ip" > /tmp/fixture.log 2>&1 &)
           sleep 1
           SMOKE_SCOPE_CIDRS="$ip/32" SMOKE_VULN_SCAN=detect SMOKE_EXPECT_FINDING=epson-wf-series \
+            SMOKE_PORT_SCAN=1 SMOKE_EXPECT_PORT=8080 \
             SMOKE_TIMEOUT=300 bash scripts/smoke.sh "$ip" IP
           echo "fixture requests: $(grep -c '"GET' /tmp/fixture.log); non-GET: $(grep -cE '"(POST|PUT|DELETE|PATCH)' /tmp/fixture.log || true)"
 

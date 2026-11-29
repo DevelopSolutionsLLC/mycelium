@@ -34,6 +34,19 @@ func TestVulnScanRouting(t *testing.T) {
 	}
 }
 
+func TestPortScanRouting(t *testing.T) {
+	for label, subs := range LabelSubjects {
+		for _, s := range subs {
+			if s == SubjectJobNmap && label != "IP" {
+				t.Errorf("%s routes to nmap; only IP literals are port-scanned", label)
+			}
+		}
+	}
+	if !PortScanSubjects[SubjectJobNmap] {
+		t.Error("nmap is not gated on port_scan")
+	}
+}
+
 func TestNodeUID(t *testing.T) {
 	n := model.Node{Label: "Domain", Value: "example.com", TenantID: "t1"}
 	if got := n.UID(); got != "t1:example.com" {

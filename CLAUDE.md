@@ -125,7 +125,7 @@ GET  /api/scans/:id/graph          tenant key — nodes + edges for this scan (f
 
 **Pipeline:** `.github/workflows/deploy.yml`
 - `test` job — runs on free GitHub ubuntu runners: `go build`, `go vet`, the gofmt check and `go test -race ./...`
-- `smoke` job — on the same runners: starts api, nats, neo4j and the dns, http and nuclei workers with throwaway credentials, then runs `scripts/smoke.sh example.com` (must produce no `Finding`) and a `vuln_scan=detect` scan of the runner's own IP against `scripts/smoke-fixture` on port 8080 (must produce `epson-wf-series`)
+- `smoke` job — on the same runners: starts api, nats, neo4j and the dns, http, nuclei and nmap workers with throwaway credentials, then runs `scripts/smoke.sh example.com` (must produce no `Finding` and no nmap `Service`) and a `vuln_scan=detect`, `port_scan` scan of the runner's own IP against `scripts/smoke-fixture` on port 8080 (must produce `epson-wf-series` and an nmap `Service` on 8080)
 - `nuclei-image` job — builds the nuclei image and runs `-check` with no network
 - `deploy` job — runs on the self-hosted Mac Mini (`runs-on: self-hosted`), only when started by hand (`workflow_dispatch` on `main`): deployed workers can reach the home network
   - Writes `config.yaml` from GitHub Secrets (`NEO4J_PASSWORD`, `MYCELIUM_ADMIN_KEY`) and passes the same password to Compose as `NEO4J_PASS`
@@ -177,8 +177,11 @@ launchctl load  ~/Library/LaunchAgents/com.github.actions.runner.plist    # star
 
 ### Phase 3 — Invasive tool workers + correlation engine
 - CIDR seeds (a `Network` label swept by nmap)
-- `workers/nmap` — subprocess wrapper, JSON output → `Port`, `Service` nodes
-  - Needs `cap_add: [NET_RAW, NET_ADMIN]` in docker-compose.yml
+- `workers/nmap` — nmap 7.97 from Alpine 3.22 (pinned by base digest and package version), one replica
+  - Runs only for `port_scan` scans, one in-scope `IP` literal per job; the address must pass `internal/dialpolicy` with `allow_cidrs`
+  - `-sT -Pn -n --unprivileged --top-ports 1000 -sV --version-light --max-rate 50 --max-retries 1 --host-timeout 10m`: a connect scan, so the container keeps `cap_drop: [ALL]`; measured 2026-11-28: 34 s against the Asus router
+  - Produces one `Service` per open TCP port (IP RUNS_SERVICE Service); nmap's guesses go under `nmap_name`, `nmap_product`, `nmap_version` and `nmap_tunnel`, so the http worker's `name` and `product` survive
+  - Gap: nothing yet probes a web service nmap finds on a port other than 80, 443, 8080 or 8443
 - `workers/nuclei` — Nuclei v3.11.1 with templates v10.5.3 baked into the image (pinned by digest and archive checksum)
   - Runs only for `vuln_scan` scans, one in-scope IP-literal `URL` per job; the address must pass `internal/dialpolicy` with `allow_cidrs`
   - Profiles chosen by the worker from template metadata: `detect` (252 GET-only device and technology templates) and `kev` (318 CISA KEV templates, 200 of which POST or send raw requests); both drop intrusive, DoS, fuzzing, brute-force, default-login, OOB and upload tags

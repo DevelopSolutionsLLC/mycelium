@@ -366,9 +366,6 @@ func TestVulnScanWorkersOnlyWhenScanAllows(t *testing.T) {
 }
 
 func TestPortScanWorkersOnlyWhenScanAllows(t *testing.T) {
-	saved := natsconn.LabelSubjects["IP"]
-	natsconn.LabelSubjects["IP"] = append(append([]string{}, saved...), natsconn.SubjectJobNmap)
-	t.Cleanup(func() { natsconn.LabelSubjects["IP"] = saved })
 	for _, allow := range []bool{false, true} {
 		e, g, b := newTestEngine()
 		scan := model.Scan{ID: "s1", TenantID: "t1", Seed: "192.0.2.1", SeedType: "IP", PortScan: allow}

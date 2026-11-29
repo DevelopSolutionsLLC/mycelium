@@ -21,9 +21,10 @@ const (
 var LabelSubjects = map[string][]string{
 	"Domain":   {SubjectJobDNS, SubjectJobHTTP, SubjectJobCerts, SubjectJobSubfinder},
 	"Hostname": {SubjectJobDNS, SubjectJobHTTP},
-	// PTR lookup and HTTP probe; the engine dispatches an IP only inside
-	// the scope, and the http worker dials private ones only in allow_cidrs.
-	"IP": {SubjectJobDNS, SubjectJobHTTP},
+	// PTR lookup, HTTP probe and, for port_scan scans, nmap; the engine
+	// dispatches an IP only inside the scope, and workers dial private ones
+	// only in allow_cidrs.
+	"IP": {SubjectJobDNS, SubjectJobHTTP, SubjectJobNmap},
 	// Vulnerability probes, only for vuln_scan scans (VulnScanSubjects).
 	// Finding and CVE have no route: a match never starts more probes.
 	"URL": {SubjectJobNuclei},

@@ -10,6 +10,9 @@
 #   SMOKE_VULN_SCAN    vuln_scan profile (detect or kev); needs a scope
 #   SMOKE_EXPECT_FINDING  template ID a Finding must carry, FOUND_IN a URL;
 #                      without SMOKE_VULN_SCAN the graph must hold no Finding
+#   SMOKE_PORT_SCAN    1 sets port_scan; needs a scope
+#   SMOKE_EXPECT_PORT  TCP port nmap must record on the seed; without
+#                      SMOKE_PORT_SCAN no Service may carry nmap_ properties
 set -euo pipefail
 
 seed=${1:?usage: smoke.sh <seed> [seed_type]}
@@ -20,6 +23,8 @@ min_nodes=${SMOKE_MIN_NODES:-2}
 scope_cidrs=${SMOKE_SCOPE_CIDRS:-}
 vuln_scan=${SMOKE_VULN_SCAN:-}
 expect_finding=${SMOKE_EXPECT_FINDING:-}
+port_scan=${SMOKE_PORT_SCAN:-}
+expect_port=${SMOKE_EXPECT_PORT:-}
 admin=${MYCELIUM_ADMIN_KEY:?set MYCELIUM_ADMIN_KEY to config.yaml api.admin_key}
 
 fail() { echo "smoke: FAIL: $*" >&2; exit 1; }
@@ -40,8 +45,9 @@ if [ -n "$scope_cidrs" ]; then
     -H 'Content-Type: application/json' -d "$scope" >/dev/null || fail "set scope $scope_cidrs"
 fi
 
-body=$(jq -nc --arg s "$seed" --arg t "$seed_type" --arg v "$vuln_scan" \
-  '{seed:$s, seed_type:$t} + (if $v == "" then {} else {vuln_scan:$v} end)')
+body=$(jq -nc --arg s "$seed" --arg t "$seed_type" --arg v "$vuln_scan" --arg p "$port_scan" \
+  '{seed:$s, seed_type:$t} + (if $v == "" then {} else {vuln_scan:$v} end)
+   + (if $p == "1" then {port_scan:true} else {} end)')
 id=$(curl -sf -m 10 -X POST "$api/api/scans" "${auth[@]}" \
   -H 'Content-Type: application/json' -d "$body" | jq -er .id) \
   || fail "start scan of $seed_type $seed"
@@ -77,6 +83,15 @@ elif [ -n "$expect_finding" ]; then
     [.nodes[] | select(.label == "Finding" and .properties.template_id == $tid) | .id] as $f
     | [.edges[] | select(.type == "FOUND_IN" and (.source as $s | $f | index($s)))] | length > 0' \
     <<<"$graph" >/dev/null || fail "no Finding for $expect_finding FOUND_IN a URL"
+fi
+
+nmapped=$(jq '[.nodes[] | select(.label == "Service" and .properties.nmap_name != null)] | length' <<<"$graph")
+if [ "$port_scan" != 1 ]; then
+  [ "$nmapped" -eq 0 ] || fail "scan without port_scan has $nmapped nmap Services"
+elif [ -n "$expect_port" ]; then
+  jq -e --arg v "$seed:$expect_port/tcp" '
+    [.nodes[] | select(.label == "Service" and .properties.value == $v and .properties.nmap_name != null)]
+    | length == 1' <<<"$graph" >/dev/null || fail "nmap did not record $seed:$expect_port/tcp"
 fi
 
 echo "smoke: ok scan=$id status=$status nodes=$nodes edges=$edges jobs=$done_/$dispatched"
