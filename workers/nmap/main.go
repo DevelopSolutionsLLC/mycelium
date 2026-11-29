@@ -1,5 +1,6 @@
 // Command nmap port-scans one in-scope IP per job with an unprivileged TCP
-// connect scan and records each open port as a Service.
+// connect scan and records each open port as a Service; a Network job is
+// swept for live hosts, each recorded as an IP.
 package main
 
 import (
@@ -60,10 +61,94 @@ func (w *nmapWorker) args(ip netip.Addr) []string {
 	return append(a, ip.String())
 }
 
-func (w *nmapWorker) Process(ctx context.Context, job model.JobMsg) ([]model.Finding, error) {
-	if job.Node.Label != "IP" {
-		return nil, fmt.Errorf("nmap: label %s is not IP", job.Node.Label)
+// pingPorts are the TCP connect-ping ports of a sweep. A refused connection
+// also marks a host up, so a host needs none of them open.
+const pingPorts = "21,22,23,53,80,135,139,443,445,554,631,1883,3389,5000,7000,8008,8080,8443,9100,49152,62078"
+
+// Largest sweep: 1024 addresses, as the API allows.
+const (
+	maxSweepBits4 = 22
+	maxSweepBits6 = 118
+)
+
+func (w *nmapWorker) sweepArgs(p netip.Prefix) []string {
+	a := []string{
+		"-sn", "-n", "--unprivileged", "-PS" + pingPorts,
+		"--max-rate", "50", "--max-retries", "1", "--host-timeout", "2m",
+		"-oX", "-",
 	}
+	if p.Addr().Is6() {
+		a = append(a, "-6")
+	}
+	return append(a, p.String())
+}
+
+// checkPrefix refuses a sweep that touches the worker's own networks or any
+// address the dial policy refuses. Allow entries are prefixes, so passing
+// both ends of p means all of p passes.
+func (w *nmapWorker) checkPrefix(p netip.Prefix, allow []netip.Prefix) error {
+	if (p.Addr().Is4() && p.Bits() < maxSweepBits4) || (p.Addr().Is6() && p.Bits() < maxSweepBits6) {
+		return fmt.Errorf("sweep %s refused: larger than /%d or /%d", p, maxSweepBits4, maxSweepBits6)
+	}
+	for _, d := range w.policy.Deny {
+		if d.Overlaps(p) {
+			return fmt.Errorf("sweep %s refused: overlaps the worker's own network %s", p, d)
+		}
+	}
+	for _, a := range []netip.Addr{p.Addr(), lastAddr(p)} {
+		if err := w.policy.Check(a, allow); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func lastAddr(p netip.Prefix) netip.Addr {
+	b := p.Addr().AsSlice()
+	for i := p.Bits(); i < len(b)*8; i++ {
+		b[i/8] |= 0x80 >> (i % 8)
+	}
+	a, _ := netip.AddrFromSlice(b)
+	return a
+}
+
+func (w *nmapWorker) Process(ctx context.Context, job model.JobMsg) ([]model.Finding, error) {
+	switch job.Node.Label {
+	case "IP":
+		return w.portScan(ctx, job)
+	case "Network":
+		return w.sweep(ctx, job)
+	}
+	return nil, fmt.Errorf("nmap: label %s is not IP or Network", job.Node.Label)
+}
+
+func (w *nmapWorker) sweep(ctx context.Context, job model.JobMsg) ([]model.Finding, error) {
+	p, err := netip.ParsePrefix(job.Node.Value)
+	if err != nil || p != p.Masked() || p.Addr().Is4In6() {
+		return nil, fmt.Errorf("nmap: %q is not a canonical CIDR prefix", job.Node.Value)
+	}
+	if err := w.checkPrefix(p, dialpolicy.ParseAllow(job.Config[model.ConfigAllowCIDRs])); err != nil {
+		return nil, fmt.Errorf("nmap: %w", err)
+	}
+	start := time.Now()
+	out, err := w.run(ctx, p.String(), w.sweepArgs(p))
+	if err != nil {
+		return nil, err
+	}
+	up, err := parseUp(out, p)
+	if err != nil {
+		return nil, err
+	}
+	w.log.Info("nmap sweep", "network", p.String(), "up", len(up), "duration", time.Since(start).Round(time.Second).String())
+	fs := make([]model.Finding, 0, len(up))
+	for _, a := range up {
+		ip := model.Node{Label: "IP", Value: a.String(), TenantID: job.TenantID}
+		fs = append(fs, model.Finding{Nodes: []model.Node{ip}, Edges: []model.Edge{{Type: "CONTAINS", From: job.Node, To: ip}}})
+	}
+	return fs, nil
+}
+
+func (w *nmapWorker) portScan(ctx context.Context, job model.JobMsg) ([]model.Finding, error) {
 	ip, err := netip.ParseAddr(job.Node.Value)
 	if err != nil {
 		return nil, fmt.Errorf("nmap: %q is not an IP address", job.Node.Value)
@@ -72,28 +157,37 @@ func (w *nmapWorker) Process(ctx context.Context, job model.JobMsg) ([]model.Fin
 	if err := w.policy.Check(ip, dialpolicy.ParseAllow(job.Config[model.ConfigAllowCIDRs])); err != nil {
 		return nil, fmt.Errorf("nmap: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, jobTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, w.bin, w.args(ip)...)
-	cmd.Env = []string{"HOME=/tmp"}
-	cmd.WaitDelay = 5 * time.Second
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &limitedWriter{w: &stdout, n: outputLimit}
-	cmd.Stderr = &stderr
 	start := time.Now()
-	err = cmd.Run()
-	if ctx.Err() == context.DeadlineExceeded {
-		return nil, fmt.Errorf("nmap for %s: timed out after %s", ip, jobTimeout)
-	}
+	out, err := w.run(ctx, ip.String(), w.args(ip))
 	if err != nil {
-		return nil, fmt.Errorf("nmap for %s: %w: %s", ip, err, tail(stderr.String(), 300))
+		return nil, err
 	}
-	ports, err := parse(stdout.Bytes())
+	ports, err := parse(out)
 	if err != nil {
 		return nil, err
 	}
 	w.log.Info("nmap run", "ip", ip.String(), "open", len(ports), "duration", time.Since(start).Round(time.Second).String())
 	return findings(job, ip, ports), nil
+}
+
+// run executes nmap with args under jobTimeout and returns its XML output.
+func (w *nmapWorker) run(ctx context.Context, target string, args []string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, jobTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, w.bin, args...)
+	cmd.Env = []string{"HOME=/tmp"}
+	cmd.WaitDelay = 5 * time.Second
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &limitedWriter{w: &stdout, n: outputLimit}
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if ctx.Err() == context.DeadlineExceeded {
+		return nil, fmt.Errorf("nmap for %s: timed out after %s", target, jobTimeout)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("nmap for %s: %w: %s", target, err, tail(stderr.String(), 300))
+	}
+	return stdout.Bytes(), nil
 }
 
 type port struct {
@@ -112,6 +206,13 @@ type port struct {
 
 type nmapRun struct {
 	Hosts []struct {
+		Status struct {
+			State string `xml:"state,attr"`
+		} `xml:"status"`
+		Addresses []struct {
+			Addr string `xml:"addr,attr"`
+			Type string `xml:"addrtype,attr"`
+		} `xml:"address"`
 		Ports []port `xml:"ports>port"`
 	} `xml:"host"`
 	Stats struct {
@@ -122,14 +223,42 @@ type nmapRun struct {
 	} `xml:"runstats"`
 }
 
-// parse returns the open TCP ports in nmap's XML output.
-func parse(b []byte) ([]port, error) {
+func decode(b []byte) (nmapRun, error) {
 	var run nmapRun
 	if err := xml.Unmarshal(b, &run); err != nil {
-		return nil, fmt.Errorf("read nmap output: %w", err)
+		return run, fmt.Errorf("read nmap output: %w", err)
 	}
 	if run.Stats.Finished.Exit == "error" {
-		return nil, fmt.Errorf("nmap: %s", run.Stats.Finished.Errmsg)
+		return run, fmt.Errorf("nmap: %s", run.Stats.Finished.Errmsg)
+	}
+	return run, nil
+}
+
+// parseUp returns the up hosts inside p, in nmap's order.
+func parseUp(b []byte, p netip.Prefix) ([]netip.Addr, error) {
+	run, err := decode(b)
+	if err != nil {
+		return nil, err
+	}
+	var out []netip.Addr
+	for _, h := range run.Hosts {
+		if h.Status.State != "up" {
+			continue
+		}
+		for _, a := range h.Addresses {
+			if ip, err := netip.ParseAddr(a.Addr); err == nil && (a.Type == "ipv4" || a.Type == "ipv6") && p.Contains(ip.Unmap()) {
+				out = append(out, ip.Unmap())
+			}
+		}
+	}
+	return out, nil
+}
+
+// parse returns the open TCP ports in nmap's XML output.
+func parse(b []byte) ([]port, error) {
+	run, err := decode(b)
+	if err != nil {
+		return nil, err
 	}
 	var out []port
 	for _, h := range run.Hosts {

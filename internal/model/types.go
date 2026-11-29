@@ -15,11 +15,13 @@ var ValidLabels = map[string]bool{
 	"Email":       true,
 	"Service":     true,
 	"Finding":     true, // a vulnerability-scan match, e.g. one Nuclei result
+	"Network":     true, // a CIDR prefix, swept for live hosts
 }
 
 // ValidEdgeTypes is the whitelist of relationship types.
 var ValidEdgeTypes = map[string]bool{
 	"RESOLVES_TO":   true,
+	"CONTAINS":      true, // Network CONTAINS IP
 	"HAS_PORT":      true,
 	"RUNS_SERVICE":  true,
 	"HAS_CERT":      true,
