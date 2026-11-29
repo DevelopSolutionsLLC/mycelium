@@ -14,6 +14,7 @@ var ValidLabels = map[string]bool{
 	"Port":        true,
 	"Email":       true,
 	"Service":     true,
+	"Finding":     true, // a vulnerability-scan match, e.g. one Nuclei result
 }
 
 // ValidEdgeTypes is the whitelist of relationship types.

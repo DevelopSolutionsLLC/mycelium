@@ -145,6 +145,30 @@ services:
           memory: "512m"
     restart: unless-stopped
 
+  # Active vulnerability probes, only for scans with vuln_scan set. One
+  # replica: a second would double the request rate on a device.
+  worker-nuclei:
+    build:
+      context: .
+      dockerfile: workers/nuclei/Dockerfile
+    environment:
+      - NATS_URL=nats://nats:4222
+    depends_on:
+      - nats
+    read_only: true
+    # nuclei writes its config and cache directories under HOME.
+    tmpfs:
+      - /tmp:size=128m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: "1"
+          memory: "1g"
+    restart: unless-stopped
+
 volumes:
   neo4j_data:
   nats_data:

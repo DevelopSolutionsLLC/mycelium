@@ -1,4 +1,4 @@
-.PHONY: up down build logs ps scale-dns scale-nuclei reset
+.PHONY: up down build logs ps scale-dns reset
 
 # Start the full stack
 up:
@@ -33,9 +33,6 @@ scale:
 scale-dns:
 	docker compose up -d --scale worker-dns=$(n) --no-recreate
 
-scale-nuclei:
-	docker compose up -d --scale worker-nuclei=$(n) --no-recreate
-
 # Wipe all data and restart clean
 reset:
 	docker compose down -v
@@ -53,6 +50,7 @@ build-local:
 	go build -o bin/worker-http ./workers/http
 	go build -o bin/worker-certs ./workers/certs
 	go build -o bin/worker-subfinder ./workers/subfinder
+	go build -o bin/worker-nuclei ./workers/nuclei
 
 # Run the API server locally (requires neo4j + nats running)
 run-local:

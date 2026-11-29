@@ -178,7 +178,13 @@ launchctl load  ~/Library/LaunchAgents/com.github.actions.runner.plist    # star
 - CIDR seeds (a `Network` label swept by nmap)
 - `workers/nmap` — subprocess wrapper, JSON output → `Port`, `Service` nodes
   - Needs `cap_add: [NET_RAW, NET_ADMIN]` in docker-compose.yml
-- `workers/nuclei` — subprocess wrapper, JSON output → `CVE` nodes
+- `workers/nuclei` — Nuclei v3.11.1 with templates v10.5.3 baked into the image (pinned by digest and archive checksum); built, not yet routed
+  - Runs only for `vuln_scan` scans, one in-scope IP-literal `URL` per job; the address must pass `internal/dialpolicy` with `allow_cidrs`
+  - Profiles chosen by the worker from template metadata: `detect` (252 GET-only device and technology templates) and `kev` (318 CISA KEV templates, 200 of which POST or send raw requests); both drop intrusive, DoS, fuzzing, brute-force, default-login, OOB and upload tags
+  - `-rl 5 -c 2 -bs 1 -retries 0 -timeout 8 -dr -ni -duc`, one replica; measured 2026-11-28 against a local fixture: 107 requests in 21 s, averaging 5/s with bursts of 10 in one second
+  - Job timeout 10 min, AckWait 12 min, MaxDeliver 1 (a retry would probe the device again)
+  - Produces: `Finding` (one per match, FOUND_IN the URL) and `CVE` (URL VULNERABLE_TO); extracted values are not stored
+  - Nuclei opens a metrics listener on the container's localhost:9092; no flag disables it
 - `workers/shodan` — Shodan API client (requires `SHODAN_API_KEY` env var)
 - `internal/correlation` — YAML rule loader + Cypher execution
   - Rules live in `correlations/*.yaml`, each has a Cypher query + headline template
