@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -34,7 +35,10 @@ const (
 type nmapWorker struct {
 	bin    string
 	policy dialpolicy.Policy
-	log    *slog.Logger
+	// openOnly lists prefixes where a sweep counts a host up only on an open
+	// port: Docker Desktop refuses connects to absent hosts on its LAN (#52).
+	openOnly []netip.Prefix
+	log      *slog.Logger
 }
 
 func (w *nmapWorker) Name() string    { return "nmap" }
@@ -72,12 +76,14 @@ const (
 	maxSweepBits6 = 118
 )
 
-func (w *nmapWorker) sweepArgs(p netip.Prefix) []string {
-	a := []string{
-		"-sn", "-n", "--unprivileged", "-PS" + pingPorts,
-		"--max-rate", "50", "--max-retries", "1", "--host-timeout", "2m",
-		"-oX", "-",
+// sweepArgs pings p, or with openProof connect-scans the ping ports: host
+// discovery stops at a host's first answer, often a refusal (#52).
+func (w *nmapWorker) sweepArgs(p netip.Prefix, openProof bool) []string {
+	a := []string{"-sn", "-n", "--unprivileged", "-PS" + pingPorts}
+	if openProof {
+		a = []string{"-sT", "-Pn", "-n", "--unprivileged", "-p", pingPorts, "--open"}
 	}
+	a = append(a, "--max-rate", "50", "--max-retries", "1", "--host-timeout", "2m", "-oX", "-")
 	if p.Addr().Is6() {
 		a = append(a, "-6")
 	}
@@ -132,11 +138,12 @@ func (w *nmapWorker) sweep(ctx context.Context, job model.JobMsg) ([]model.Findi
 		return nil, fmt.Errorf("nmap: %w", err)
 	}
 	start := time.Now()
-	out, err := w.run(ctx, p.String(), w.sweepArgs(p))
+	openProof := overlapsAny(w.openOnly, p)
+	out, err := w.run(ctx, p.String(), w.sweepArgs(p, openProof))
 	if err != nil {
 		return nil, err
 	}
-	up, err := parseUp(out, p)
+	up, err := parseUp(out, p, openProof)
 	if err != nil {
 		return nil, err
 	}
@@ -235,22 +242,59 @@ func decode(b []byte) (nmapRun, error) {
 	return run, nil
 }
 
-// parseUp returns the up hosts inside p, in nmap's order.
-func parseUp(b []byte, p netip.Prefix) ([]netip.Addr, error) {
+// parseUp returns the up hosts inside p, in nmap's order; with openProof,
+// only hosts with an open port.
+func parseUp(b []byte, p netip.Prefix, openProof bool) ([]netip.Addr, error) {
 	run, err := decode(b)
 	if err != nil {
 		return nil, err
 	}
 	var out []netip.Addr
 	for _, h := range run.Hosts {
-		if h.Status.State != "up" {
+		if h.Status.State != "up" || (openProof && !hasOpen(h.Ports)) {
 			continue
 		}
 		for _, a := range h.Addresses {
-			if ip, err := netip.ParseAddr(a.Addr); err == nil && (a.Type == "ipv4" || a.Type == "ipv6") && p.Contains(ip.Unmap()) {
-				out = append(out, ip.Unmap())
+			ip, err := netip.ParseAddr(a.Addr)
+			if err != nil || (a.Type != "ipv4" && a.Type != "ipv6") || !p.Contains(ip.Unmap()) {
+				continue
 			}
+			out = append(out, ip.Unmap())
 		}
+	}
+	return out, nil
+}
+
+func overlapsAny(ps []netip.Prefix, q netip.Prefix) bool {
+	for _, p := range ps {
+		if p.Overlaps(q) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasOpen(ps []port) bool {
+	for _, p := range ps {
+		if p.State.State == "open" {
+			return true
+		}
+	}
+	return false
+}
+
+// parseCIDRs parses a comma-separated list of canonical prefixes.
+func parseCIDRs(csv string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, s := range strings.Split(csv, ",") {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		p, err := netip.ParsePrefix(s)
+		if err != nil || p != p.Masked() {
+			return nil, fmt.Errorf("%q is not a canonical CIDR prefix", s)
+		}
+		out = append(out, p)
 	}
 	return out, nil
 }
@@ -335,7 +379,13 @@ func main() {
 	if w.bin == "" {
 		w.bin = "nmap"
 	}
-	log.Info("dial policy", "deny", fmt.Sprint(w.policy.Deny))
+	openOnly, err := parseCIDRs(os.Getenv("NMAP_OPEN_PROOF_CIDRS"))
+	if err != nil {
+		log.Error("NMAP_OPEN_PROOF_CIDRS", "err", err)
+		os.Exit(1)
+	}
+	w.openOnly = openOnly
+	log.Info("dial policy", "deny", fmt.Sprint(w.policy.Deny), "open_proof", fmt.Sprint(w.openOnly))
 	if err := base.Run(ctx, *natsURL, w, log); err != nil && ctx.Err() == nil {
 		log.Error("worker error", "err", err)
 		os.Exit(1)

@@ -176,6 +176,8 @@ services:
       dockerfile: workers/nmap/Dockerfile
     environment:
       - NATS_URL=nats://nats:4222
+      # Docker Desktop: list the host's own LAN here, or every address sweeps up (#52).
+      - NMAP_OPEN_PROOF_CIDRS=${NMAP_OPEN_PROOF_CIDRS:-}
     depends_on:
       - nats
     read_only: true
