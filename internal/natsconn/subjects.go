@@ -24,6 +24,9 @@ var LabelSubjects = map[string][]string{
 	// PTR lookup and HTTP probe; the engine dispatches an IP only inside
 	// the scope, and the http worker dials private ones only in allow_cidrs.
 	"IP": {SubjectJobDNS, SubjectJobHTTP},
+	// Vulnerability probes, only for vuln_scan scans (VulnScanSubjects).
+	// Finding and CVE have no route: a match never starts more probes.
+	"URL": {SubjectJobNuclei},
 }
 
 // ExternalSubjects are workers that send the node's name to a third party.

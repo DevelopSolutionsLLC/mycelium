@@ -21,6 +21,19 @@ func TestLabelSubjectsUseValidLabelsAndJobSubjects(t *testing.T) {
 	}
 }
 
+func TestVulnScanRouting(t *testing.T) {
+	for _, label := range []string{"Finding", "CVE"} {
+		if s, ok := LabelSubjects[label]; ok {
+			t.Errorf("%s routes to %v; a match must not start more probes", label, s)
+		}
+	}
+	for _, s := range LabelSubjects["URL"] {
+		if !VulnScanSubjects[s] {
+			t.Errorf("URL routes to %s, which is not gated on vuln_scan", s)
+		}
+	}
+}
+
 func TestNodeUID(t *testing.T) {
 	n := model.Node{Label: "Domain", Value: "example.com", TenantID: "t1"}
 	if got := n.UID(); got != "t1:example.com" {

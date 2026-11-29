@@ -6,6 +6,10 @@
 #   MYCELIUM_API_PORT  API port on 127.0.0.1 (default 8080)
 #   SMOKE_TIMEOUT      seconds to wait for completion (default 120)
 #   SMOKE_MIN_NODES    minimum node_count (default 2)
+#   SMOKE_SCOPE_CIDRS  comma-separated CIDRs set as the tenant's scope
+#   SMOKE_VULN_SCAN    vuln_scan profile (detect or kev); needs a scope
+#   SMOKE_EXPECT_FINDING  template ID a Finding must carry, FOUND_IN a URL;
+#                      without SMOKE_VULN_SCAN the graph must hold no Finding
 set -euo pipefail
 
 seed=${1:?usage: smoke.sh <seed> [seed_type]}
@@ -13,19 +17,31 @@ seed_type=${2:-Domain}
 api="http://127.0.0.1:${MYCELIUM_API_PORT:-8080}"
 timeout=${SMOKE_TIMEOUT:-120}
 min_nodes=${SMOKE_MIN_NODES:-2}
+scope_cidrs=${SMOKE_SCOPE_CIDRS:-}
+vuln_scan=${SMOKE_VULN_SCAN:-}
+expect_finding=${SMOKE_EXPECT_FINDING:-}
 admin=${MYCELIUM_ADMIN_KEY:?set MYCELIUM_ADMIN_KEY to config.yaml api.admin_key}
 
 fail() { echo "smoke: FAIL: $*" >&2; exit 1; }
 
 curl -sf -m 5 "$api/api/health" >/dev/null || fail "API not healthy at $api"
 
-key=$(curl -sf -m 10 -X POST "$api/api/tenants" \
+tenant=$(curl -sf -m 10 -X POST "$api/api/tenants" \
   -H "Authorization: Bearer $admin" -H 'Content-Type: application/json' \
-  -d "{\"name\":\"smoke-$(date +%s)\",\"plan\":\"free\"}" | jq -er .api_key) \
+  -d "{\"name\":\"smoke-$(date +%s)\",\"plan\":\"free\"}") \
   || fail "create tenant (wrong admin key?)"
+key=$(jq -er .api_key <<<"$tenant") || fail "tenant response has no api_key"
 auth=(-H "Authorization: Bearer $key")
 
-body=$(jq -nc --arg s "$seed" --arg t "$seed_type" '{seed:$s, seed_type:$t}')
+if [ -n "$scope_cidrs" ]; then
+  scope=$(jq -nc --arg id "$(jq -r .tenant.id <<<"$tenant")" --arg c "$scope_cidrs" \
+    '{tenant_id:$id, domains:[], cidrs:($c | split(","))}')
+  curl -sf -m 10 -X POST "$api/api/tenants/scope" -H "Authorization: Bearer $admin" \
+    -H 'Content-Type: application/json' -d "$scope" >/dev/null || fail "set scope $scope_cidrs"
+fi
+
+body=$(jq -nc --arg s "$seed" --arg t "$seed_type" --arg v "$vuln_scan" \
+  '{seed:$s, seed_type:$t} + (if $v == "" then {} else {vuln_scan:$v} end)')
 id=$(curl -sf -m 10 -X POST "$api/api/scans" "${auth[@]}" \
   -H 'Content-Type: application/json' -d "$body" | jq -er .id) \
   || fail "start scan of $seed_type $seed"
@@ -52,6 +68,16 @@ jq -e --arg s "$seed" '[.nodes[] | select(.properties.value == $s)] | length == 
   || fail "seed $seed missing from the scan graph"
 edges=$(jq '.edges | length' <<<"$graph")
 [ "$edges" -gt 0 ] || fail "scan graph has no edges"
+
+findings=$(jq '[.nodes[] | select(.label == "Finding")] | length' <<<"$graph")
+if [ -z "$vuln_scan" ]; then
+  [ "$findings" -eq 0 ] || fail "scan without vuln_scan produced $findings Finding nodes"
+elif [ -n "$expect_finding" ]; then
+  jq -e --arg tid "$expect_finding" '
+    [.nodes[] | select(.label == "Finding" and .properties.template_id == $tid) | .id] as $f
+    | [.edges[] | select(.type == "FOUND_IN" and (.source as $s | $f | index($s)))] | length > 0' \
+    <<<"$graph" >/dev/null || fail "no Finding for $expect_finding FOUND_IN a URL"
+fi
 
 echo "smoke: ok scan=$id status=$status nodes=$nodes edges=$edges jobs=$done_/$dispatched"
 echo "smoke: labels $(jq -c '[.nodes[].label] | group_by(.) | map({(.[0]): length}) | add' <<<"$graph")"
