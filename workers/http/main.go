@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"regexp"
@@ -97,18 +98,61 @@ func (w *httpWorker) Subject() string { return natsconn.SubjectJobHTTP }
 // Process probes each target in order. A host serving neither yields no
 // findings and no error: most hosts do not run a web server.
 func (w *httpWorker) Process(ctx context.Context, job model.JobMsg) ([]model.Finding, error) {
-	host := strings.TrimSuffix(strings.ToLower(job.Node.Value), ".")
 	ctx = dialpolicy.WithAllow(ctx, job.Config[model.ConfigAllowCIDRs])
+	if job.Node.Label == "Service" {
+		return w.processService(ctx, job), nil
+	}
+	host := strings.TrimSuffix(strings.ToLower(job.Node.Value), ".")
 	var findings []model.Finding
 	for _, t := range w.targets {
-		if f, ok := w.probe(ctx, job, host, t.scheme, t.port); ok {
+		if f, ok := w.probe(ctx, job, job.Node, host, t.scheme, t.port); ok {
 			findings = append(findings, f)
 		}
 	}
 	return findings, nil
 }
 
-func (w *httpWorker) probe(ctx context.Context, job model.JobMsg, host, scheme string, port int) (model.Finding, bool) {
+// processService probes a web service nmap found off the default targets,
+// which the IP job has already probed. Only IP-literal Services qualify.
+func (w *httpWorker) processService(ctx context.Context, job model.JobMsg) []model.Finding {
+	name, _ := job.Node.Properties["nmap_name"].(string)
+	if !strings.Contains(name, "http") {
+		return nil
+	}
+	hostport, ok := strings.CutSuffix(job.Node.Value, "/tcp")
+	if !ok {
+		return nil
+	}
+	h, p, err := net.SplitHostPort(hostport)
+	if err != nil {
+		return nil
+	}
+	ip, err := netip.ParseAddr(h)
+	port, perr := strconv.Atoi(p)
+	if err != nil || perr != nil || port < 1 || port > 65535 {
+		return nil
+	}
+	for _, t := range w.targets {
+		if t.port == port {
+			return nil
+		}
+	}
+	schemes := []string{"http", "https"}
+	if tunnel, _ := job.Node.Properties["nmap_tunnel"].(string); tunnel == "ssl" || name == "https" {
+		schemes = []string{"https", "http"}
+	}
+	owner := model.Node{Label: "IP", Value: ip.String(), TenantID: job.TenantID}
+	for _, s := range schemes {
+		if f, ok := w.probe(ctx, job, owner, ip.String(), s, port); ok {
+			return []model.Finding{f}
+		}
+	}
+	return nil
+}
+
+// probe requests scheme://host:port/ and records the URL HOSTED_ON owner and
+// the Service owner RUNS.
+func (w *httpWorker) probe(ctx context.Context, job model.JobMsg, owner model.Node, host, scheme string, port int) (model.Finding, bool) {
 	hostport := net.JoinHostPort(host, strconv.Itoa(port))
 	target := targetURL(scheme, host, port)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
@@ -140,8 +184,8 @@ func (w *httpWorker) probe(ctx context.Context, job model.JobMsg, host, scheme s
 	f := model.Finding{
 		Nodes: []model.Node{urlNode, svc},
 		Edges: []model.Edge{
-			{Type: "HOSTED_ON", From: urlNode, To: job.Node},
-			{Type: "RUNS_SERVICE", From: job.Node, To: svc},
+			{Type: "HOSTED_ON", From: urlNode, To: owner},
+			{Type: "RUNS_SERVICE", From: owner, To: svc},
 		},
 	}
 	if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {

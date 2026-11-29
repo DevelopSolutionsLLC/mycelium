@@ -140,7 +140,7 @@ make scale svc=worker-dns n=4
 | Worker | Status | Triggers | Produces |
 |---|---|---|---|
 | `dns` | ✅ Built | Domain, Hostname, IP (in scope) | IP, Hostname (MX/NS, PTR) |
-| `http` | ✅ | Domain, Hostname, IP (in scope) | URL, Certificate, Service, Hostname (SANs) |
+| `http` | ✅ | Domain, Hostname, IP (in scope); Service (web ports nmap found) | URL, Certificate, Service, Hostname (SANs) |
 | `certs` | ✅ (`passive_external` scans) | Domain | Hostname, Certificate (crt.sh) |
 | `subfinder` | ✅ (`passive_external` scans) | Domain | Hostname (keyless sources; mount a provider config and set `SUBFINDER_PROVIDER_CONFIG` for keyed ones) |
 | `nmap` | ✅ (`port_scan` scans) | IP | Service |

@@ -135,3 +135,75 @@ func TestProcessRefusesLoopbackByDefault(t *testing.T) {
 		t.Errorf("probed loopback: %d findings", len(fs))
 	}
 }
+
+func serviceJob(value string, props map[string]any) model.JobMsg {
+	return model.JobMsg{TenantID: "t1", Node: model.Node{Label: "Service", Value: value, TenantID: "t1", Properties: props}}
+}
+
+func TestProcessServiceProbesNmapWebPort(t *testing.T) {
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits++
+		_, _ = w.Write([]byte("<title>Panel</title>"))
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	w := newWorker(dialpolicy.Policy{AllowLoopback: true})
+	fs, err := w.Process(context.Background(), serviceJob(u.Host+"/tcp", map[string]any{"nmap_name": "http-alt"}))
+	if err != nil || len(fs) != 1 {
+		t.Fatalf("findings %d, err %v", len(fs), err)
+	}
+	f := fs[0]
+	if f.Nodes[0].Label != "URL" || f.Nodes[0].Value != "http://"+u.Host+"/" || f.Nodes[0].Properties["title"] != "Panel" {
+		t.Errorf("url node %+v", f.Nodes[0])
+	}
+	for _, e := range f.Edges {
+		if (e.Type == "HOSTED_ON" && e.To.Label != "IP") || (e.Type == "RUNS_SERVICE" && e.From.Label != "IP") {
+			t.Errorf("edge %s %s -> %s: want the IP as owner", e.Type, e.From.Label, e.To.Label)
+		}
+		if e.Type == "HOSTED_ON" && e.To.Value != "127.0.0.1" {
+			t.Errorf("HOSTED_ON %q", e.To.Value)
+		}
+	}
+	if hits != 1 {
+		t.Errorf("%d requests, want 1", hits)
+	}
+}
+
+func TestProcessServiceTriesHTTPSFirstForSSL(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	w := newWorker(dialpolicy.Policy{AllowLoopback: true})
+	fs, _ := w.Process(context.Background(), serviceJob(u.Host+"/tcp", map[string]any{"nmap_name": "http", "nmap_tunnel": "ssl"}))
+	if len(fs) != 1 || fs[0].Nodes[0].Value != "https://"+u.Host+"/" {
+		t.Fatalf("findings %v", fs)
+	}
+}
+
+func TestProcessServiceSkips(t *testing.T) {
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits++ }))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	port, _ := strconv.Atoi(u.Port())
+	w := newWorker(dialpolicy.Policy{AllowLoopback: true})
+	cases := []model.JobMsg{
+		serviceJob(u.Host+"/tcp", map[string]any{"nmap_name": "ssh"}),
+		serviceJob(u.Host+"/tcp", nil), // from the http worker: no nmap_name
+		serviceJob(u.Host, map[string]any{"nmap_name": "http"}),
+		serviceJob("printer.local:"+u.Port()+"/tcp", map[string]any{"nmap_name": "http"}),
+	}
+	for _, j := range cases {
+		if fs, _ := w.Process(context.Background(), j); len(fs) != 0 {
+			t.Errorf("%q %v probed", j.Node.Value, j.Node.Properties)
+		}
+	}
+	w.targets = []target{{"http", port}}
+	if fs, _ := w.Process(context.Background(), serviceJob(u.Host+"/tcp", map[string]any{"nmap_name": "http"})); len(fs) != 0 {
+		t.Error("default port probed twice")
+	}
+	if hits != 0 {
+		t.Errorf("%d requests, want 0", hits)
+	}
+}

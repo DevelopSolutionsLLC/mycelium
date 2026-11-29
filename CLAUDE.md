@@ -162,7 +162,7 @@ launchctl load  ~/Library/LaunchAgents/com.github.actions.runner.plist    # star
 - Makefile control surface
 
 ### Phase 2 — COMPLETE: Core passive workers
-- `workers/http` — HTTPS and HTTP probe on 443, 80, 8443 and 8080 (pure Go `net/http`), no redirect following; offers legacy TLS suites, accepts negative certificate serials (`//go:debug x509negativeserial=1`) and records `tls_version`/`tls_cipher`
+- `workers/http` — HTTPS and HTTP probe on 443, 80, 8443 and 8080 (pure Go `net/http`), no redirect following; offers legacy TLS suites, accepts negative certificate serials (`//go:debug x509negativeserial=1`) and records `tls_version`/`tls_cipher`; for a `Service` whose `nmap_name` contains `http`, on any other port, it probes that one port (https first when `nmap_tunnel` is `ssl`)
   - Triggers on: `Domain`, `Hostname`, in-scope `IP`
   - Produces: `URL`, `Certificate`, `Service`, `Hostname` (certificate SANs)
   - Dials only public addresses and private ones inside the job's `allow_cidrs`; never loopback, link-local or its own networks
@@ -181,7 +181,7 @@ launchctl load  ~/Library/LaunchAgents/com.github.actions.runner.plist    # star
   - Runs only for `port_scan` scans, one in-scope `IP` literal per job; the address must pass `internal/dialpolicy` with `allow_cidrs`
   - `-sT -Pn -n --unprivileged --top-ports 1000 -sV --version-light --max-rate 50 --max-retries 1 --host-timeout 10m`: a connect scan, so the container keeps `cap_drop: [ALL]`; measured 2026-11-28: 34 s against the Asus router
   - Produces one `Service` per open TCP port (IP RUNS_SERVICE Service); nmap's guesses go under `nmap_name`, `nmap_product`, `nmap_version` and `nmap_tunnel`, so the http worker's `name` and `product` survive
-  - Gap: nothing yet probes a web service nmap finds on a port other than 80, 443, 8080 or 8443
+  - A web `Service` it finds on another port routes to the http worker, so the URL reaches Nuclei in `vuln_scan` scans
 - `workers/nuclei` — Nuclei v3.11.1 with templates v10.5.3 baked into the image (pinned by digest and archive checksum)
   - Runs only for `vuln_scan` scans, one in-scope IP-literal `URL` per job; the address must pass `internal/dialpolicy` with `allow_cidrs`
   - Profiles chosen by the worker from template metadata: `detect` (252 GET-only device and technology templates) and `kev` (318 CISA KEV templates, 200 of which POST or send raw requests); both drop intrusive, DoS, fuzzing, brute-force, default-login, OOB and upload tags
