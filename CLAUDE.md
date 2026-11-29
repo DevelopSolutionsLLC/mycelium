@@ -125,7 +125,8 @@ GET  /api/scans/:id/graph          tenant key — nodes + edges for this scan (f
 
 **Pipeline:** `.github/workflows/deploy.yml`
 - `test` job — runs on free GitHub ubuntu runners: `go build`, `go vet`, the gofmt check and `go test -race ./...`
-- `smoke` job — on the same runners: starts api, nats, neo4j and the dns and http workers with throwaway credentials, then runs `scripts/smoke.sh example.com`
+- `smoke` job — on the same runners: starts api, nats, neo4j and the dns, http and nuclei workers with throwaway credentials, then runs `scripts/smoke.sh example.com` (must produce no `Finding`) and a `vuln_scan=detect` scan of the runner's own IP against `scripts/smoke-fixture` on port 8080 (must produce `epson-wf-series`)
+- `nuclei-image` job — builds the nuclei image and runs `-check` with no network
 - `deploy` job — runs on the self-hosted Mac Mini (`runs-on: self-hosted`), only when started by hand (`workflow_dispatch` on `main`): deployed workers can reach the home network
   - Writes `config.yaml` from GitHub Secrets (`NEO4J_PASSWORD`, `MYCELIUM_ADMIN_KEY`) and passes the same password to Compose as `NEO4J_PASS`
   - `docker compose build` → `docker compose up -d --remove-orphans`
@@ -178,7 +179,7 @@ launchctl load  ~/Library/LaunchAgents/com.github.actions.runner.plist    # star
 - CIDR seeds (a `Network` label swept by nmap)
 - `workers/nmap` — subprocess wrapper, JSON output → `Port`, `Service` nodes
   - Needs `cap_add: [NET_RAW, NET_ADMIN]` in docker-compose.yml
-- `workers/nuclei` — Nuclei v3.11.1 with templates v10.5.3 baked into the image (pinned by digest and archive checksum); built, not yet routed
+- `workers/nuclei` — Nuclei v3.11.1 with templates v10.5.3 baked into the image (pinned by digest and archive checksum)
   - Runs only for `vuln_scan` scans, one in-scope IP-literal `URL` per job; the address must pass `internal/dialpolicy` with `allow_cidrs`
   - Profiles chosen by the worker from template metadata: `detect` (252 GET-only device and technology templates) and `kev` (318 CISA KEV templates, 200 of which POST or send raw requests); both drop intrusive, DoS, fuzzing, brute-force, default-login, OOB and upload tags
   - `-rl 5 -c 2 -bs 1 -retries 0 -timeout 8 -dr -ni -duc`, one replica; measured 2026-11-28 against a local fixture: 107 requests in 21 s, averaging 5/s with bursts of 10 in one second
