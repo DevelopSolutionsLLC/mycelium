@@ -5,6 +5,22 @@ import (
 	"testing"
 )
 
+func TestCheckPortScan(t *testing.T) {
+	cases := []struct {
+		portScan, scopeEmpty bool
+		want                 int
+	}{
+		{false, true, 0},
+		{true, false, 0},
+		{true, true, http.StatusForbidden},
+	}
+	for _, c := range cases {
+		if got, _ := checkPortScan(c.portScan, c.scopeEmpty); got != c.want {
+			t.Errorf("checkPortScan(%v, %v) = %d, want %d", c.portScan, c.scopeEmpty, got, c.want)
+		}
+	}
+}
+
 func TestCheckVulnScan(t *testing.T) {
 	cases := []struct {
 		profile    string

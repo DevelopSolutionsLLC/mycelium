@@ -18,7 +18,7 @@ import (
 func routes(label string) int {
 	n := 0
 	for _, s := range natsconn.LabelSubjects[label] {
-		if !natsconn.ExternalSubjects[s] && !natsconn.VulnScanSubjects[s] {
+		if !natsconn.ExternalSubjects[s] && !natsconn.VulnScanSubjects[s] && !natsconn.PortScanSubjects[s] {
 			n++
 		}
 	}
@@ -361,6 +361,30 @@ func TestVulnScanWorkersOnlyWhenScanAllows(t *testing.T) {
 		}
 		if g.jobs["s1"] != len(b.jobs) {
 			t.Errorf("vuln_scan=%q: counted %d jobs, published %d", profile, g.jobs["s1"], len(b.jobs))
+		}
+	}
+}
+
+func TestPortScanWorkersOnlyWhenScanAllows(t *testing.T) {
+	saved := natsconn.LabelSubjects["IP"]
+	natsconn.LabelSubjects["IP"] = append(append([]string{}, saved...), natsconn.SubjectJobNmap)
+	t.Cleanup(func() { natsconn.LabelSubjects["IP"] = saved })
+	for _, allow := range []bool{false, true} {
+		e, g, b := newTestEngine()
+		scan := model.Scan{ID: "s1", TenantID: "t1", Seed: "192.0.2.1", SeedType: "IP", PortScan: allow}
+		g.scans["s1"] = scan
+		e.Seed(context.Background(), scan)
+		got := false
+		for _, s := range b.subjectsFor(scan.Seed) {
+			if s == natsconn.SubjectJobNmap {
+				got = true
+			}
+		}
+		if got != allow {
+			t.Errorf("port_scan=%v: nmap dispatched=%v", allow, got)
+		}
+		if g.jobs["s1"] != len(b.jobs) {
+			t.Errorf("port_scan=%v: counted %d jobs, published %d", allow, g.jobs["s1"], len(b.jobs))
 		}
 	}
 }

@@ -31,6 +31,7 @@ func (h *scanHandlers) create(w http.ResponseWriter, r *http.Request) {
 		SeedType        string `json:"seed_type"`
 		PassiveExternal bool   `json:"passive_external"`
 		VulnScan        string `json:"vuln_scan"`
+		PortScan        bool   `json:"port_scan"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonError(w, "invalid request body", http.StatusBadRequest)
@@ -59,6 +60,10 @@ func (h *scanHandlers) create(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, msg, code)
 		return
 	}
+	if code, msg := checkPortScan(req.PortScan, ts.Empty()); code != 0 {
+		jsonError(w, msg, code)
+		return
+	}
 
 	scan := model.Scan{
 		ID:              uuid.New().String(),
@@ -67,6 +72,7 @@ func (h *scanHandlers) create(w http.ResponseWriter, r *http.Request) {
 		SeedType:        req.SeedType,
 		PassiveExternal: req.PassiveExternal,
 		VulnScan:        req.VulnScan,
+		PortScan:        req.PortScan,
 		Status:          model.ScanStatusRunning,
 		StartedAt:       time.Now(),
 	}
@@ -93,6 +99,15 @@ func checkVulnScan(profile string, scopeEmpty bool) (int, string) {
 		return http.StatusBadRequest, "vuln_scan must be detect or kev"
 	case scopeEmpty:
 		return http.StatusForbidden, "vuln_scan requires a tenant scope"
+	}
+	return 0, ""
+}
+
+// checkPortScan refuses port_scan for a tenant without a scope, for the
+// same reason as checkVulnScan.
+func checkPortScan(portScan, scopeEmpty bool) (int, string) {
+	if portScan && scopeEmpty {
+		return http.StatusForbidden, "port_scan requires a tenant scope"
 	}
 	return 0, ""
 }
