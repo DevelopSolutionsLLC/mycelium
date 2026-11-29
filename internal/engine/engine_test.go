@@ -18,7 +18,7 @@ import (
 func routes(label string) int {
 	n := 0
 	for _, s := range natsconn.LabelSubjects[label] {
-		if !natsconn.ExternalSubjects[s] {
+		if !natsconn.ExternalSubjects[s] && !natsconn.VulnScanSubjects[s] {
 			n++
 		}
 	}
@@ -331,6 +331,36 @@ func TestExternalWorkersOnlyWhenScanAllows(t *testing.T) {
 		}
 		if g.jobs["s1"] != len(b.jobs) {
 			t.Errorf("passive_external=%v: counted %d jobs, published %d", allow, g.jobs["s1"], len(b.jobs))
+		}
+	}
+}
+
+func TestVulnScanWorkersOnlyWhenScanAllows(t *testing.T) {
+	saved := natsconn.LabelSubjects["URL"]
+	natsconn.LabelSubjects["URL"] = []string{natsconn.SubjectJobNuclei}
+	t.Cleanup(func() {
+		if saved == nil {
+			delete(natsconn.LabelSubjects, "URL")
+		} else {
+			natsconn.LabelSubjects["URL"] = saved
+		}
+	})
+	for _, profile := range []string{"", "detect"} {
+		e, g, b := newTestEngine()
+		scan := model.Scan{ID: "s1", TenantID: "t1", Seed: "http://192.0.2.1/", SeedType: "URL", VulnScan: profile}
+		g.scans["s1"] = scan
+		e.Seed(context.Background(), scan)
+		got := b.subjectsFor(scan.Seed)
+		if want := profile != ""; (len(got) == 1) != want {
+			t.Errorf("vuln_scan=%q: dispatched %v", profile, got)
+		}
+		for _, p := range b.jobs {
+			if p.job.Config[model.ConfigVulnProfile] != profile {
+				t.Errorf("vuln_scan=%q: job carries profile %q", profile, p.job.Config[model.ConfigVulnProfile])
+			}
+		}
+		if g.jobs["s1"] != len(b.jobs) {
+			t.Errorf("vuln_scan=%q: counted %d jobs, published %d", profile, g.jobs["s1"], len(b.jobs))
 		}
 	}
 }

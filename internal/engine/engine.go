@@ -50,6 +50,7 @@ type Engine struct {
 type scanPolicy struct {
 	scope    scope.Scope
 	external bool
+	vuln     string // the scan's VulnScan profile; empty disables vuln-scan workers
 }
 
 // New returns an Engine over the given graph store and bus.
@@ -77,7 +78,7 @@ func (e *Engine) policyFor(ctx context.Context, scanID string) (scanPolicy, erro
 	if err != nil {
 		return scanPolicy{}, err
 	}
-	p = scanPolicy{scope: sc.WithSeed(scan.SeedType, scan.Seed), external: scan.PassiveExternal}
+	p = scanPolicy{scope: sc.WithSeed(scan.SeedType, scan.Seed), external: scan.PassiveExternal, vuln: scan.VulnScan}
 	e.mu.Lock()
 	e.scans[scanID] = p
 	e.mu.Unlock()
@@ -229,9 +230,13 @@ func (e *Engine) dispatchJobs(ctx context.Context, scanID string, n model.Node, 
 	routed, ok := natsconn.LabelSubjects[n.Label]
 	var subjects []string
 	for _, s := range routed {
-		if p.external || !natsconn.ExternalSubjects[s] {
-			subjects = append(subjects, s)
+		if natsconn.ExternalSubjects[s] && !p.external {
+			continue
 		}
+		if natsconn.VulnScanSubjects[s] && p.vuln == "" {
+			continue
+		}
+		subjects = append(subjects, s)
 	}
 	if !ok {
 		if isSeed {
@@ -251,6 +256,9 @@ func (e *Engine) dispatchJobs(ctx context.Context, scanID string, n model.Node, 
 			TenantID: n.TenantID,
 			Node:     n,
 			Config:   map[string]string{model.ConfigAllowCIDRs: strings.Join(p.scope.CIDRs(), ",")},
+		}
+		if natsconn.VulnScanSubjects[subject] {
+			job.Config[model.ConfigVulnProfile] = p.vuln
 		}
 		if err := e.nats.PublishJob(ctx, subject, job); err != nil {
 			e.log.Error("publish job", "subject", subject, "err", err)

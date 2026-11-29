@@ -113,7 +113,7 @@ POST /api/tenants                  admin key — creates tenant, returns plain A
 POST /api/tenants/keys             admin key — adds API key to existing tenant
 POST /api/tenants/scope            admin key — {tenant_id, domains, cidrs}; seed-only when empty
 
-POST /api/scans                    tenant key — {seed, seed_type, passive_external}; external workers (crt.sh, subfinder) only when passive_external
+POST /api/scans                    tenant key — {seed, seed_type, passive_external, vuln_scan}; external workers (crt.sh, subfinder) only when passive_external; vuln-scan workers (nuclei) only when vuln_scan is detect or kev, and only for a tenant with a scope (403 otherwise)
 GET  /api/scans                    tenant key — list scans
 GET  /api/scans/:id                tenant key — status, node count, jobs dispatched/done
 GET  /api/scans/:id/graph          tenant key — nodes + edges for this scan (for graph viz)

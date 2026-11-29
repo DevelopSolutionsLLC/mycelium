@@ -33,3 +33,9 @@ var ExternalSubjects = map[string]bool{
 	SubjectJobCerts:     true,
 	SubjectJobSubfinder: true,
 }
+
+// VulnScanSubjects are workers that send active vulnerability probes. The
+// engine dispatches them only for scans with a VulnScan profile.
+var VulnScanSubjects = map[string]bool{
+	SubjectJobNuclei: true,
+}

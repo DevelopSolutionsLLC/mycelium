@@ -128,6 +128,8 @@ make scale svc=worker-nuclei n=2
 
 **External sources:** `certs` (crt.sh) and `subfinder` send the queried domain to third parties, so they run only for scans started with `"passive_external": true`. Leave it off for internal zones.
 
+**Vulnerability scans:** active vulnerability probes run only for scans started with `"vuln_scan": "detect"` (GET-only device and technology detection) or `"vuln_scan": "kev"` (CISA known-exploited checks, some of which send POST, PUT, DELETE or PATCH). A tenant without a scope gets 403.
+
 **Completion:** a scan is `completed` once every dispatched job has reported, and `error` after 15 minutes without job activity.
 
 ---
