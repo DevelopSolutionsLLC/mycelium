@@ -143,7 +143,7 @@ make scale svc=worker-dns n=4
 | `http` | ✅ | Domain, Hostname, IP (in scope) | URL, Certificate, Service, Hostname (SANs) |
 | `certs` | ✅ (`passive_external` scans) | Domain | Hostname, Certificate (crt.sh) |
 | `subfinder` | ✅ (`passive_external` scans) | Domain | Hostname (keyless sources; mount a provider config and set `SUBFINDER_PROVIDER_CONFIG` for keyed ones) |
-| `nmap` | 🔜 Phase 3 | IP | Port, Service |
+| `nmap` | ✅ (`port_scan` scans) | IP | Service |
 | `nuclei` | ✅ (`vuln_scan` scans) | URL (IP-literal host) | Finding, CVE |
 | `shodan` | 🔜 Phase 3 | IP | Port, Service, CVE |
 

@@ -169,6 +169,28 @@ services:
           memory: "1g"
     restart: unless-stopped
 
+  # Connect scans only (-sT): no NET_RAW, so cap_drop ALL holds.
+  worker-nmap:
+    build:
+      context: .
+      dockerfile: workers/nmap/Dockerfile
+    environment:
+      - NATS_URL=nats://nats:4222
+    depends_on:
+      - nats
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: "1"
+          memory: "512m"
+    restart: unless-stopped
+
 volumes:
   neo4j_data:
   nats_data:
