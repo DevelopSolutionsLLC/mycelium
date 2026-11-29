@@ -31,8 +31,8 @@ type Bus interface {
 	SubscribeResults(ctx context.Context, consumerName string, handler func(model.ResultMsg)) error
 }
 
-// IdleTimeout is how long a running scan may go without job activity
-// before the watchdog marks it errored.
+// IdleTimeout is how long every scan may go without job activity before
+// the watchdog marks the running ones errored.
 const IdleTimeout = 15 * time.Minute
 
 // Engine merges worker results into the graph and dispatches follow-up jobs.
@@ -98,8 +98,8 @@ func ended(status string) bool {
 	return false
 }
 
-// watchIdle marks scans errored when their jobs stop reporting, as when a
-// worker dies holding a job that exhausts its deliveries.
+// watchIdle marks running scans errored when all jobs stop reporting, as
+// when a worker dies holding a job that exhausts its deliveries.
 func (e *Engine) watchIdle(ctx context.Context) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()

@@ -191,13 +191,16 @@ func (c *Client) FinishJobs(ctx context.Context, scanID string, n int) (bool, er
 	return done > 0, nil
 }
 
-// FailIdleScans marks running scans with no job activity since before
-// cutoff as errored (a job whose worker died never reports) and returns
-// how many it marked.
+// FailIdleScans marks running scans errored when no scan has had job
+// activity since cutoff (a job whose worker died never reports) and returns
+// how many it marked. Workers are shared, so one scan's jobs can wait
+// behind another's; only a quiet system means the work is lost (#50).
 func (c *Client) FailIdleScans(ctx context.Context, cutoff time.Time) (int, error) {
 	result, err := neo4j.ExecuteQuery(ctx, c.driver,
-		`MATCH (s:Scan {status: $running})
-		 WHERE coalesce(s.updated_at, s.started_at) < $cutoff
+		`MATCH (a:Scan)
+		 WITH max(coalesce(a.updated_at, a.started_at)) AS last
+		 WHERE last < $cutoff
+		 MATCH (s:Scan {status: $running})
 		 SET s.status = $failed, s.ended_at = $now
 		 RETURN count(s) AS failed`,
 		map[string]any{
