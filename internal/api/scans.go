@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/DevelopSolutionsLLC/mycelium/internal/correlation"
 	"github.com/DevelopSolutionsLLC/mycelium/internal/engine"
 	"github.com/DevelopSolutionsLLC/mycelium/internal/graph"
 	"github.com/DevelopSolutionsLLC/mycelium/internal/model"
@@ -17,6 +19,7 @@ import (
 type scanHandlers struct {
 	graph  *graph.Client
 	engine *engine.Engine
+	rules  []correlation.Rule
 }
 
 func (h *scanHandlers) create(w http.ResponseWriter, r *http.Request) {
@@ -131,6 +134,22 @@ func (h *scanHandlers) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jsonOK(w, scan, http.StatusOK)
+}
+
+func (h *scanHandlers) getCorrelations(w http.ResponseWriter, r *http.Request) {
+	tenant := tenantFromContext(r)
+	scanID := chi.URLParam(r, "id")
+	if _, err := h.graph.GetScan(r.Context(), scanID, tenant.ID); err != nil {
+		jsonError(w, "scan not found", http.StatusNotFound)
+		return
+	}
+	cs, err := correlation.Evaluate(r.Context(), h.graph, h.rules, tenant.ID, scanID)
+	if err != nil {
+		slog.Error("correlations failed", "scan", scanID, "err", err)
+		jsonError(w, "failed to evaluate correlations", http.StatusInternalServerError)
+		return
+	}
+	jsonOK(w, map[string]any{"scan_id": scanID, "correlations": cs}, http.StatusOK)
 }
 
 func (h *scanHandlers) getGraph(w http.ResponseWriter, r *http.Request) {

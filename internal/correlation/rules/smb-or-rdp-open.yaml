@@ -1,0 +1,10 @@
+id: smb-or-rdp-open
+severity: medium
+title: SMB or RDP open
+match: |
+  MATCH (s)-[:OBSERVED]->(i:IP)-[:RUNS_SERVICE]->(svc:Service)<-[:OBSERVED]-(s)
+  WHERE svc.port IN [139, 445, 3389]
+  RETURN DISTINCT i.value AS ip, svc.port AS port,
+         coalesce(svc.nmap_name, 'unknown') AS service
+  ORDER BY ip, port
+headline: "{{.service}} (port {{.port}}) is open on {{.ip}}"

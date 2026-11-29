@@ -1,0 +1,9 @@
+id: untrusted-certificate
+severity: info
+title: Certificate does not verify
+match: |
+  MATCH (s)-[:OBSERVED]->(u:URL)
+  WHERE u.tls_valid = false
+  RETURN DISTINCT u.value AS url, coalesce(u.tls_error, '') AS error
+  ORDER BY url
+headline: "{{.url}} presents a certificate that does not verify: {{.error}}"

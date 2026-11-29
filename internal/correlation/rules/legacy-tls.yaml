@@ -1,0 +1,9 @@
+id: legacy-tls
+severity: medium
+title: Legacy TLS version negotiated
+match: |
+  MATCH (s)-[:OBSERVED]->(u:URL)
+  WHERE u.tls_version IN ['TLS 1.0', 'TLS 1.1']
+  RETURN DISTINCT u.value AS url, u.tls_version AS version, u.tls_cipher AS cipher
+  ORDER BY url
+headline: "{{.url}} negotiated {{.version}} ({{.cipher}})"

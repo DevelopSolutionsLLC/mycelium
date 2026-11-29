@@ -120,6 +120,7 @@ make scale svc=worker-dns n=4
 | `GET` | `/api/scans` | tenant key | List scans |
 | `GET` | `/api/scans/:id` | tenant key | Scan status, node count, jobs dispatched and done |
 | `GET` | `/api/scans/:id/graph` | tenant key | Full node/edge graph for the scan |
+| `GET` | `/api/scans/:id/correlations` | tenant key | Rule matches (known CVE, panel over HTTP, legacy TLS, cleartext remote access, …), most severe first |
 
 **Seed types:** `Domain`, `Hostname`, `IP`, `URL`, `ASN`, `Email`
 

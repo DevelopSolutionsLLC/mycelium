@@ -94,5 +94,9 @@ elif [ -n "$expect_port" ]; then
     | length == 1' <<<"$graph" >/dev/null || fail "nmap did not record $seed:$expect_port/tcp"
 fi
 
+corr=$(curl -sf -m 30 "$api/api/scans/$id/correlations" "${auth[@]}") || fail "read correlations"
+jq -e '.correlations | type == "array"' <<<"$corr" >/dev/null || fail "correlations is not a list"
+
 echo "smoke: ok scan=$id status=$status nodes=$nodes edges=$edges jobs=$done_/$dispatched"
+echo "smoke: correlations $(jq -c '[.correlations[].rule] | group_by(.) | map({(.[0]): length}) | add // {}' <<<"$corr")"
 echo "smoke: labels $(jq -c '[.nodes[].label] | group_by(.) | map({(.[0]): length}) | add' <<<"$graph")"
