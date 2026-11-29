@@ -26,6 +26,12 @@ type AckWaiter interface {
 	AckWait() time.Duration
 }
 
+// MaxDeliverer is implemented by workers whose jobs must not be retried as
+// often as natsconn.DefaultJobOptions allows.
+type MaxDeliverer interface {
+	MaxDeliver() int
+}
+
 // Run connects to NATS, subscribes to the worker's subject, and calls Process
 // for each job. Blocks until ctx is cancelled.
 func Run(ctx context.Context, natsURL string, w Worker, log *slog.Logger) error {
@@ -45,6 +51,9 @@ func Run(ctx context.Context, natsURL string, w Worker, log *slog.Logger) error 
 	opts := natsconn.DefaultJobOptions()
 	if aw, ok := w.(AckWaiter); ok {
 		opts.AckWait = aw.AckWait()
+	}
+	if md, ok := w.(MaxDeliverer); ok {
+		opts.MaxDeliver = md.MaxDeliver()
 	}
 	return client.SubscribeJobs(ctx, w.Subject(), consumerName, opts, func(job model.JobMsg) {
 		findings, err := w.Process(ctx, job)

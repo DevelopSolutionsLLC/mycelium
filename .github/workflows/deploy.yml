@@ -83,6 +83,21 @@ jobs:
         if: failure()
         run: docker compose logs --tail=100
 
+  # Builds the pinned Nuclei image and validates both template profiles
+  # with no network, so a template or flag break fails before a scan.
+  nuclei-image:
+    name: Nuclei image
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: docker build -f workers/nuclei/Dockerfile -t mycelium-worker-nuclei .
+
+      - name: Validate profiles offline
+        run: docker run --rm --network none --read-only --tmpfs /tmp mycelium-worker-nuclei -check
+
   deploy:
     name: Deploy
     needs: test
