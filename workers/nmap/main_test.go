@@ -126,10 +126,10 @@ func TestTimeoutsNest(t *testing.T) {
 
 const sweepXML = `<?xml version="1.0"?>
 <nmaprun>
-<host><status state="up" reason="syn-ack"/><address addr="192.168.101.1" addrtype="ipv4"/></host>
-<host><status state="down" reason="no-response"/><address addr="192.168.101.2" addrtype="ipv4"/></host>
-<host><status state="up" reason="conn-refused"/><address addr="192.168.101.10" addrtype="ipv4"/><address addr="AA:BB:CC:DD:EE:FF" addrtype="mac"/></host>
-<host><status state="up" reason="syn-ack"/><address addr="10.9.9.9" addrtype="ipv4"/></host>
+<host><status state="up"/><address addr="192.168.101.1" addrtype="ipv4"/></host>
+<host><status state="down"/><address addr="192.168.101.2" addrtype="ipv4"/></host>
+<host><status state="up"/><address addr="192.168.101.10" addrtype="ipv4"/><address addr="AA:BB:CC:DD:EE:FF" addrtype="mac"/></host>
+<host><status state="up"/><address addr="10.9.9.9" addrtype="ipv4"/></host>
 <runstats><finished exit="success"/></runstats></nmaprun>
 `
 
@@ -165,16 +165,31 @@ func TestSweepRecordsUpHosts(t *testing.T) {
 	}
 }
 
+// -Pn marks every address up; only the open port proves a host.
+const openSweepXML = `<?xml version="1.0"?>
+<nmaprun>
+<host><status state="up"/><address addr="192.168.101.10" addrtype="ipv4"/><ports>
+<port protocol="tcp" portid="8443"><state state="open"/></port></ports></host>
+<host><status state="up"/><address addr="192.168.101.177" addrtype="ipv4"/><ports></ports></host>
+<runstats><finished exit="success"/></runstats></nmaprun>
+`
+
 func TestSweepOpenProof(t *testing.T) {
-	bin, _ := fakeBin(t, sweepXML, 0)
+	bin, argsFile := fakeBin(t, openSweepXML, 0)
 	w := newTestWorker(bin)
 	w.openOnly = []netip.Prefix{netip.MustParsePrefix("192.168.101.0/24")}
 	fs, err := w.Process(context.Background(), networkJob("192.168.101.0/24"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(fs) != 1 || fs[0].Nodes[0].Value != "192.168.101.1" {
-		t.Errorf("findings %+v; want only the syn-ack host", fs)
+	if len(fs) != 1 || fs[0].Nodes[0].Value != "192.168.101.10" {
+		t.Errorf("findings %+v; want only the host with an open port", fs)
+	}
+	args, _ := os.ReadFile(argsFile)
+	want := strings.Join([]string{"-sT", "-Pn", "-n", "--unprivileged", "-p", pingPorts, "--open",
+		"--max-rate", "50", "--max-retries", "1", "--host-timeout", "2m", "-oX", "-", "192.168.101.0/24"}, "\n") + "\n"
+	if string(args) != want {
+		t.Errorf("args\n%s\nwant\n%s", args, want)
 	}
 }
 

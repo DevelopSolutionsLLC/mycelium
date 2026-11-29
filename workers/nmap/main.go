@@ -76,12 +76,14 @@ const (
 	maxSweepBits6 = 118
 )
 
-func (w *nmapWorker) sweepArgs(p netip.Prefix) []string {
-	a := []string{
-		"-sn", "-n", "--unprivileged", "-PS" + pingPorts,
-		"--max-rate", "50", "--max-retries", "1", "--host-timeout", "2m",
-		"-oX", "-",
+// sweepArgs pings p, or with openProof connect-scans the ping ports: host
+// discovery stops at a host's first answer, often a refusal (#52).
+func (w *nmapWorker) sweepArgs(p netip.Prefix, openProof bool) []string {
+	a := []string{"-sn", "-n", "--unprivileged", "-PS" + pingPorts}
+	if openProof {
+		a = []string{"-sT", "-Pn", "-n", "--unprivileged", "-p", pingPorts, "--open"}
 	}
+	a = append(a, "--max-rate", "50", "--max-retries", "1", "--host-timeout", "2m", "-oX", "-")
 	if p.Addr().Is6() {
 		a = append(a, "-6")
 	}
@@ -136,11 +138,12 @@ func (w *nmapWorker) sweep(ctx context.Context, job model.JobMsg) ([]model.Findi
 		return nil, fmt.Errorf("nmap: %w", err)
 	}
 	start := time.Now()
-	out, err := w.run(ctx, p.String(), w.sweepArgs(p))
+	openProof := overlapsAny(w.openOnly, p)
+	out, err := w.run(ctx, p.String(), w.sweepArgs(p, openProof))
 	if err != nil {
 		return nil, err
 	}
-	up, err := parseUp(out, p, w.openOnly)
+	up, err := parseUp(out, p, openProof)
 	if err != nil {
 		return nil, err
 	}
@@ -212,8 +215,7 @@ type port struct {
 type nmapRun struct {
 	Hosts []struct {
 		Status struct {
-			State  string `xml:"state,attr"`
-			Reason string `xml:"reason,attr"`
+			State string `xml:"state,attr"`
 		} `xml:"status"`
 		Addresses []struct {
 			Addr string `xml:"addr,attr"`
@@ -240,24 +242,21 @@ func decode(b []byte) (nmapRun, error) {
 	return run, nil
 }
 
-// parseUp returns the up hosts inside p, in nmap's order. A host inside
-// openOnly counts only when an open port (syn-ack) proved it up.
-func parseUp(b []byte, p netip.Prefix, openOnly []netip.Prefix) ([]netip.Addr, error) {
+// parseUp returns the up hosts inside p, in nmap's order; with openProof,
+// only hosts with an open port.
+func parseUp(b []byte, p netip.Prefix, openProof bool) ([]netip.Addr, error) {
 	run, err := decode(b)
 	if err != nil {
 		return nil, err
 	}
 	var out []netip.Addr
 	for _, h := range run.Hosts {
-		if h.Status.State != "up" {
+		if h.Status.State != "up" || (openProof && !hasOpen(h.Ports)) {
 			continue
 		}
 		for _, a := range h.Addresses {
 			ip, err := netip.ParseAddr(a.Addr)
 			if err != nil || (a.Type != "ipv4" && a.Type != "ipv6") || !p.Contains(ip.Unmap()) {
-				continue
-			}
-			if h.Status.Reason != "syn-ack" && containsAddr(openOnly, ip.Unmap()) {
 				continue
 			}
 			out = append(out, ip.Unmap())
@@ -266,9 +265,18 @@ func parseUp(b []byte, p netip.Prefix, openOnly []netip.Prefix) ([]netip.Addr, e
 	return out, nil
 }
 
-func containsAddr(ps []netip.Prefix, a netip.Addr) bool {
+func overlapsAny(ps []netip.Prefix, q netip.Prefix) bool {
 	for _, p := range ps {
-		if p.Contains(a) {
+		if p.Overlaps(q) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasOpen(ps []port) bool {
+	for _, p := range ps {
+		if p.State.State == "open" {
 			return true
 		}
 	}

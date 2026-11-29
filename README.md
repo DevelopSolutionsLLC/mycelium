@@ -124,7 +124,7 @@ make scale svc=worker-dns n=4
 
 **Seed types:** `Domain`, `Hostname`, `IP`, `URL`, `ASN`, `Email`, `Network`
 
-**Network seeds:** a canonical CIDR prefix of at most 1024 addresses (`/22` for IPv4, `/118` for IPv6), only with `"port_scan": true`. nmap sweeps it for live hosts with TCP connect pings, and each host is then probed and port-scanned like an `IP` seed. On Docker Desktop a connect to an absent host on the Docker host's own LAN is refused at once, so every address there sweeps up: list that LAN in `NMAP_OPEN_PROOF_CIDRS` (comma-separated, e.g. `192.168.101.0/24` in `.env`), and a sweep counts a host there only when a ping port is open. Hosts there that refuse every ping port are then missed (#52).
+**Network seeds:** a canonical CIDR prefix of at most 1024 addresses (`/22` for IPv4, `/118` for IPv6), only with `"port_scan": true`. nmap sweeps it for live hosts with TCP connect pings, and each host is then probed and port-scanned like an `IP` seed. On Docker Desktop a connect to an absent host on the Docker host's own LAN is refused at once, so every address there sweeps up: list that LAN in `NMAP_OPEN_PROOF_CIDRS` (comma-separated, e.g. `192.168.101.0/24` in `.env`), and a sweep there connect-scans the ping ports and counts a host only when one is open (about 2.5 minutes per /24 at the 50-packet/s rate). Ping-only discovery stops at a host's first answer, often a refusal, so it cannot tell. Hosts there with every ping port closed are missed (#52).
 
 **Scope:** a scan dispatches jobs only for hosts under its seed or the tenant's scope; other discovered hosts (a third-party MX, a cloud nameserver) are stored with `in_scope: false` on their `OBSERVED` edge and never probed. With a tenant scope set, a seed outside it is refused with 403.
 
